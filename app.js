@@ -199,11 +199,11 @@ function openManualModal() {
     modal.className = 'fixed inset-0 bg-warm-900/60 backdrop-blur-sm z-[200] flex items-center justify-center p-4 animate-fade-in modal-backdrop';
     
     const manualContent = `
-        <h2 class="text-2xl font-extrabold text-warm-800 mb-4 border-b pb-2"><i class="fas fa-book-reader text-warm-500"></i> 溫馨家族行事曆 - v7.35 說明書</h2>
+        <h2 class="text-2xl font-extrabold text-warm-800 mb-4 border-b pb-2"><i class="fas fa-book-reader text-warm-500"></i> 溫馨家族行事曆 - v7.36 說明書</h2>
         
         <div class="space-y-6 text-sm text-gray-700 leading-relaxed">
             <section class="bg-gradient-to-r from-warm-50 to-rose-50 p-4 rounded-xl border border-warm-200 shadow-sm">
-                <h3 class="font-bold text-lg text-rose-700 mb-2 flex items-center gap-2"><i class="fas fa-star text-amber-500"></i> 近期升級亮點（v7.13–v7.35）</h3>
+                <h3 class="font-bold text-lg text-rose-700 mb-2 flex items-center gap-2"><i class="fas fa-star text-amber-500"></i> 近期升級亮點（v7.13–v7.36）</h3>
                 <ul class="list-disc pl-5 space-y-1 text-rose-900">
                     <li><b>👥 家族成員管理：</b>側邊欄就有「家族成員」按鈕，點了直接開。成員可以改名字、換頭像、刪除前會先顯示他參與了哪些行程；只換頭像不用輸密碼，改名字才要。</li>
                     <li><b>😊 頭像點一點就換：</b>新增或編輯成員時，頭像欄位下方有一排 Emoji（人物、動物、應景圖案）點一下就選用，也可以直接打自己喜歡的 Emoji。</li>
@@ -228,6 +228,7 @@ function openManualModal() {
                     <li><b>⛰️ 海拔標示移到天氣區：</b>行程詳情的海拔高度改顯示在天氣區正下方，緊貼天氣，一眼就看到。</li>
                     <li><b>⛰️ 海拔改為內建數值：</b>行程地點的海拔直接寫在程式裡（共 85 個地點），開詳情立刻顯示，不用等網路；字典查不到的地點才會再上網查詢。</li>
                     <li><b>🧾 代墊改品項明細：</b>代墊記帳改成一列一品項：品項、單價、數量填好，小計與每人合計、全部合計自動算好；以前備註寫的「營位1200*5=6000」這類舊資料會自動拆成品項列，金額不變，費用統計與分帳結算照樣正確。</li>
+                    <li><b>🧾 代墊備註再補一種寫法：</b>以前備註用空格寫的「粉腸270 豬心150 腰子200」這種品項＋數字連寫，現在也能自動拆成品項列；拆完加總不等於原金額的還是整筆顯示，數字不會跑掉。</li>
                 </ul>
             </section>
             
@@ -1542,6 +1543,27 @@ expenseCheckbox.addEventListener('change', (e) => {
 // ===== v7.35：代墊改品項明細（品項、單價、數量＝小計，全部自動算）=====
 // 舊格式相容：note 是自由文字時，先試著拆成品項列（「營位1200*5=6000」或「蠔油84」這種寫法）；
 // 拆完加總必須等於原本 amount 才採用，否則整筆當一列（備註當品項名、金額當小計），舊數字絕對不變。
+// v7.36：補「空格分隔、品項＋數字連寫」（「粉腸270 豬心150 腰子200 松阪730牛奶166」），
+// 整串須能被「中文品項＋數字」連續吃完（中間只允許空白），且加總等於 amount 才採用。
+function parseSpaceSeparatedItems(text, amt) {
+    const items = [];
+    const re = /([\u4e00-\u9fa5]+)(\d+(?:\.\d+)?)/g;
+    let idx = 0;
+    let m;
+    while (idx < text.length) {
+        while (idx < text.length && /\s/.test(text[idx])) idx++;
+        if (idx >= text.length) break;
+        re.lastIndex = idx;
+        m = re.exec(text);
+        if (!m || m.index !== idx) return null;
+        items.push({ item: m[1], price: parseFloat(m[2]), qty: 1 });
+        idx = re.lastIndex;
+    }
+    if (items.length < 2) return null;
+    const sum = items.reduce((s, it) => s + it.price * it.qty, 0);
+    if (Math.abs(sum - amt) > 0.01) return null;
+    return items;
+}
 function parseLegacyPayerItems(note, amount) {
     const amt = parseFloat(amount) || 0;
     const text = (note || '').trim();
@@ -1552,18 +1574,18 @@ function parseLegacyPayerItems(note, amount) {
     for (const seg of segs) {
         let m = seg.match(/^(.*?)\s*(\d+(?:\.\d+)?)\s*\*\s*(\d+(?:\.\d+)?)\s*=\s*(\d+(?:\.\d+)?)$/);
         if (m) {
-            if (!m[1].trim()) return null;
+            if (!m[1].trim()) return parseSpaceSeparatedItems(text, amt);
             const price = parseFloat(m[2]), qty = parseFloat(m[3]), sub = parseFloat(m[4]);
-            if (Math.abs(price * qty - sub) > 0.01) return null;
+            if (Math.abs(price * qty - sub) > 0.01) return parseSpaceSeparatedItems(text, amt);
             items.push({ item: m[1].trim(), price: price, qty: qty });
             continue;
         }
         m = seg.match(/^(.*?)\s*\$?\s*(\d+(?:\.\d+)?)\s*$/);
         if (m && m[1].trim()) { items.push({ item: m[1].trim(), price: parseFloat(m[2]), qty: 1 }); continue; }
-        return null;
+        return parseSpaceSeparatedItems(text, amt);
     }
     const sum = items.reduce((s, it) => s + it.price * it.qty, 0);
-    if (Math.abs(sum - amt) > 0.01) return null;
+    if (Math.abs(sum - amt) > 0.01) return parseSpaceSeparatedItems(text, amt);
     return items;
 }
 // 某位代墊人要在編輯器／檢視顯示的品項列：有 items 就用它；舊格式就試解析；解析失敗整筆當一列
