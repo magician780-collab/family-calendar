@@ -122,7 +122,7 @@
                 </div>
                 <textarea id="family-sticky-note" placeholder="隨手記下家庭瑣事..." class="w-full flex-1 bg-transparent border-none resize-none outline-none text-base text-amber-900 placeholder-amber-700/40 hide-scrollbar"></textarea>
             </div>
-            <div class="absolute top-5 right-5 text-xs text-gray-300 font-bold select-none">v7.34</div>
+            <div class="absolute top-5 right-5 text-xs text-gray-300 font-bold select-none">v7.35</div>
         </div>
 
         <div class="p-5 border-t border-warm-100 bg-white space-y-2 shrink-0 hidden md:block">
@@ -330,10 +330,15 @@
                     <div id="expense-fields" class="hidden space-y-3 pt-1">
                         <div>
                             <label class="block text-xs font-bold text-gray-600 mb-1">誰先出錢了？（代墊紀錄）</label>
+                            <div class="text-[11px] text-amber-700/80 mb-1">每位代墊人填品項、單價、數量，小計與全部合計自動算好。</div>
                             <div id="payers-container" class="space-y-2"></div>
-                            <button type="button" id="btn-add-payer" class="mt-2 px-3 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-800 rounded-xl font-bold text-xs flex items-center gap-1">
+                            <button type="button" id="btn-add-payer" class="mt-2 px-3 py-2.5 bg-amber-100 hover:bg-amber-200 text-amber-800 rounded-xl font-bold text-sm flex items-center gap-1">
                                 <i class="fas fa-plus"></i> 新增代墊人
                             </button>
+                            <div id="expense-grand-total" class="mt-2 flex items-center justify-between bg-amber-500 text-white rounded-2xl px-4 py-3 shadow">
+                                <span class="font-bold text-sm">💰 全部合計（自動計算）</span>
+                                <span id="expense-grand-total-amount" class="font-extrabold text-xl">$0</span>
+                            </div>
                         </div>
                         <div class="pt-2 border-t border-amber-200/60">
                             <label class="block text-xs font-bold text-gray-600 mb-1">分攤對象與份數</label>
@@ -652,6 +657,6 @@
             window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(e => console.log(e)); });
         }
     </script>
-    <script type="module" src="./app.js?v=7.34"></script>
+    <script type="module" src="./app.js?v=7.35"></script>
 </body>
 </html>

@@ -199,11 +199,11 @@ function openManualModal() {
     modal.className = 'fixed inset-0 bg-warm-900/60 backdrop-blur-sm z-[200] flex items-center justify-center p-4 animate-fade-in modal-backdrop';
     
     const manualContent = `
-        <h2 class="text-2xl font-extrabold text-warm-800 mb-4 border-b pb-2"><i class="fas fa-book-reader text-warm-500"></i> 溫馨家族行事曆 - v7.34 說明書</h2>
+        <h2 class="text-2xl font-extrabold text-warm-800 mb-4 border-b pb-2"><i class="fas fa-book-reader text-warm-500"></i> 溫馨家族行事曆 - v7.35 說明書</h2>
         
         <div class="space-y-6 text-sm text-gray-700 leading-relaxed">
             <section class="bg-gradient-to-r from-warm-50 to-rose-50 p-4 rounded-xl border border-warm-200 shadow-sm">
-                <h3 class="font-bold text-lg text-rose-700 mb-2 flex items-center gap-2"><i class="fas fa-star text-amber-500"></i> 近期升級亮點（v7.13–v7.34）</h3>
+                <h3 class="font-bold text-lg text-rose-700 mb-2 flex items-center gap-2"><i class="fas fa-star text-amber-500"></i> 近期升級亮點（v7.13–v7.35）</h3>
                 <ul class="list-disc pl-5 space-y-1 text-rose-900">
                     <li><b>👥 家族成員管理：</b>側邊欄就有「家族成員」按鈕，點了直接開。成員可以改名字、換頭像、刪除前會先顯示他參與了哪些行程；只換頭像不用輸密碼，改名字才要。</li>
                     <li><b>😊 頭像點一點就換：</b>新增或編輯成員時，頭像欄位下方有一排 Emoji（人物、動物、應景圖案）點一下就選用，也可以直接打自己喜歡的 Emoji。</li>
@@ -227,6 +227,7 @@ function openManualModal() {
                     <li><b>⛰️ 行程地點海拔高度：</b>行程詳情會顯示「海拔約 XXX 公尺」，登山、露營時很實用；抓不到或逾時就自動不顯示，不會跳錯誤。</li>
                     <li><b>⛰️ 海拔標示移到天氣區：</b>行程詳情的海拔高度改顯示在天氣區正下方，緊貼天氣，一眼就看到。</li>
                     <li><b>⛰️ 海拔改為內建數值：</b>行程地點的海拔直接寫在程式裡（共 85 個地點），開詳情立刻顯示，不用等網路；字典查不到的地點才會再上網查詢。</li>
+                    <li><b>🧾 代墊改品項明細：</b>代墊記帳改成一列一品項：品項、單價、數量填好，小計與每人合計、全部合計自動算好；以前備註寫的「營位1200*5=6000」這類舊資料會自動拆成品項列，金額不變，費用統計與分帳結算照樣正確。</li>
                 </ul>
             </section>
             
@@ -1538,21 +1539,105 @@ expenseCheckbox.addEventListener('change', (e) => {
     if (e.target.checked && payersContainer.children.length === 0) { addPayerRow(); addSharerRow(); }
 });
 
-function addPayerRow(name = '', amount = '', note = '') {
+// ===== v7.35：代墊改品項明細（品項、單價、數量＝小計，全部自動算）=====
+// 舊格式相容：note 是自由文字時，先試著拆成品項列（「營位1200*5=6000」或「蠔油84」這種寫法）；
+// 拆完加總必須等於原本 amount 才採用，否則整筆當一列（備註當品項名、金額當小計），舊數字絕對不變。
+function parseLegacyPayerItems(note, amount) {
+    const amt = parseFloat(amount) || 0;
+    const text = (note || '').trim();
+    if (!text) return null;
+    const segs = text.split(/[、，,]/).map(s => s.trim()).filter(Boolean);
+    if (!segs.length) return null;
+    const items = [];
+    for (const seg of segs) {
+        let m = seg.match(/^(.*?)\s*(\d+(?:\.\d+)?)\s*\*\s*(\d+(?:\.\d+)?)\s*=\s*(\d+(?:\.\d+)?)$/);
+        if (m) {
+            if (!m[1].trim()) return null;
+            const price = parseFloat(m[2]), qty = parseFloat(m[3]), sub = parseFloat(m[4]);
+            if (Math.abs(price * qty - sub) > 0.01) return null;
+            items.push({ item: m[1].trim(), price: price, qty: qty });
+            continue;
+        }
+        m = seg.match(/^(.*?)\s*\$?\s*(\d+(?:\.\d+)?)\s*$/);
+        if (m && m[1].trim()) { items.push({ item: m[1].trim(), price: parseFloat(m[2]), qty: 1 }); continue; }
+        return null;
+    }
+    const sum = items.reduce((s, it) => s + it.price * it.qty, 0);
+    if (Math.abs(sum - amt) > 0.01) return null;
+    return items;
+}
+// 某位代墊人要在編輯器／檢視顯示的品項列：有 items 就用它；舊格式就試解析；解析失敗整筆當一列
+function payerDisplayItems(p) {
+    if (Array.isArray(p.items) && p.items.length) return p.items.map(it => ({ item: it.item || '', price: parseFloat(it.price) || 0, qty: parseFloat(it.qty) || 0 }));
+    const parsed = parseLegacyPayerItems(p.note, p.amount);
+    if (parsed) return parsed;
+    return [{ item: (p.note || '').trim() || '代墊', price: parseFloat(p.amount) || 0, qty: 1 }];
+}
+// 依畫面上的品項列即時重算：每人合計＋全部合計
+function updateExpenseTotals() {
+    let grand = 0;
+    document.querySelectorAll('.payer-card').forEach(card => {
+        let total = 0;
+        card.querySelectorAll('.payer-item-row').forEach(row => {
+            const price = parseFloat(row.querySelector('.item-price').value) || 0;
+            const qty = parseFloat(row.querySelector('.item-qty').value) || 0;
+            const sub = price * qty;
+            total += sub;
+            row.querySelector('.item-subtotal').textContent = '小計 $' + Math.round(sub).toLocaleString('en-US');
+        });
+        grand += total;
+        const badge = card.querySelector('.payer-total');
+        if (badge) badge.textContent = '合計 $' + Math.round(total).toLocaleString('en-US');
+    });
+    const gt = document.getElementById('expense-grand-total-amount');
+    if (gt) gt.textContent = '$' + Math.round(grand).toLocaleString('en-US');
+}
+function addPayerItemRow(itemsEl, item = '', price = '', qty = 1) {
     const row = document.createElement('div');
-    row.className = 'flex items-center gap-1 payer-row';
+    row.className = 'payer-item-row bg-amber-50/70 border border-amber-100 rounded-xl p-2 space-y-1.5';
     row.innerHTML = `
-        <select class="payer-name w-[28%] px-2 py-1.5 bg-white border rounded-xl text-xs outline-none cursor-pointer" required>${getMemberOptions(name, '代墊人...')}</select>
-        <input type="number" placeholder="金額 $" value="${amount}" class="payer-amount w-[25%] px-2 py-1.5 bg-white border rounded-xl text-xs outline-none" required>
-        <input type="text" placeholder="備註(如:門票)" value="${note}" class="payer-note flex-1 px-2 py-1.5 bg-white border rounded-xl text-xs outline-none">
-        <button type="button" class="text-rose-400 p-1"><i class="fas fa-trash-alt"></i></button>
+        <div class="flex items-center gap-2">
+            <input type="text" placeholder="品項（例：營位）" value="${item}" class="item-name flex-1 min-w-0 px-2 py-2 bg-white border rounded-lg text-base outline-none">
+            <button type="button" class="item-del shrink-0 text-rose-400 p-2.5 text-base"><i class="fas fa-trash-alt"></i></button>
+        </div>
+        <div class="flex items-center gap-2">
+            <label class="flex items-center gap-1 flex-1 min-w-0 text-xs font-bold text-gray-500">單價 $<input type="number" min="0" inputmode="decimal" placeholder="0" value="${price}" class="item-price w-full min-w-0 px-2 py-2 bg-white border rounded-lg text-base outline-none"></label>
+            <label class="flex items-center gap-1 flex-1 min-w-0 text-xs font-bold text-gray-500">數量 ×<input type="number" min="0" step="0.5" inputmode="decimal" placeholder="1" value="${qty}" class="item-qty w-full min-w-0 px-2 py-2 bg-white border rounded-lg text-base outline-none"></label>
+            <span class="item-subtotal shrink-0 font-extrabold text-amber-800 text-sm whitespace-nowrap">小計 $0</span>
+        </div>
     `;
-    row.querySelector('button').addEventListener('click', () => { row.remove(); updateUniqueSelects('payers-container', '.payer-name'); });
-    row.querySelector('.payer-name').addEventListener('change', () => { updateUniqueSelects('payers-container', '.payer-name'); });
-    payersContainer.appendChild(row);
+    row.querySelector('.item-del').addEventListener('click', () => { row.remove(); updateExpenseTotals(); });
+    itemsEl.appendChild(row);
+    return row;
+}
+function addPayerRow(name = '', amount = '', note = '', items = null) {
+    const card = document.createElement('div');
+    card.className = 'payer-card bg-white border border-amber-200 rounded-2xl p-3 space-y-2 shadow-sm';
+    card.dataset.note = note || '';
+    card.innerHTML = `
+        <div class="flex items-center gap-2">
+            <select class="payer-name flex-1 min-w-0 px-3 py-2.5 bg-white border rounded-xl text-base outline-none cursor-pointer" required>${getMemberOptions(name, '代墊人...')}</select>
+            <span class="payer-total shrink-0 font-extrabold text-amber-800 text-base whitespace-nowrap">合計 $0</span>
+            <button type="button" class="payer-del shrink-0 text-rose-400 p-2.5 text-base"><i class="fas fa-trash-alt"></i></button>
+        </div>
+        <div class="payer-items space-y-2"></div>
+        <button type="button" class="btn-add-item w-full py-2.5 border border-dashed border-amber-300 rounded-xl text-amber-700 font-bold text-sm">＋ 新增品項</button>
+    `;
+    const itemsEl = card.querySelector('.payer-items');
+    if (!name && !note && !items) {
+        addPayerItemRow(itemsEl, '', '', 1);
+    } else {
+        payerDisplayItems({ name: name, amount: amount, note: note, items: items }).forEach(it => addPayerItemRow(itemsEl, it.item, it.price, it.qty));
+    }
+    card.querySelector('.btn-add-item').addEventListener('click', () => { addPayerItemRow(itemsEl, '', '', 1); updateExpenseTotals(); });
+    card.querySelector('.payer-del').addEventListener('click', () => { card.remove(); updateExpenseTotals(); updateUniqueSelects('payers-container', '.payer-name'); });
+    card.querySelector('.payer-name').addEventListener('change', () => { updateUniqueSelects('payers-container', '.payer-name'); });
+    payersContainer.appendChild(card);
     updateUniqueSelects('payers-container', '.payer-name');
+    updateExpenseTotals();
 }
 document.getElementById('btn-add-payer').addEventListener('click', () => addPayerRow('', '', ''));
+payersContainer.addEventListener('input', () => updateExpenseTotals());
 
 function addSharerRow(name = '', weight = 1) {
     const row = document.createElement('div');
@@ -1983,7 +2068,7 @@ function openModal(id = null) {
             }
             if (evt.isExpense) {
                 expenseCheckbox.checked = true; expenseFields.classList.remove('hidden');
-                (evt.payers || []).forEach(p => addPayerRow(p.name, p.amount, p.note));
+                (evt.payers || []).forEach(p => addPayerRow(p.name, p.amount, p.note, p.items));
                 (evt.sharers || []).forEach(s => addSharerRow(s.name, s.weight));
             }
         }
@@ -2500,11 +2585,25 @@ function openViewModal(id) {
         let detailsHtml = `<div class="mb-3 space-y-1.5 bg-white/60 p-2.5 rounded-xl border border-amber-200/60 shadow-sm">
                             <div class="text-[11px] font-bold text-amber-800 mb-1 flex items-center gap-1"><i class="fas fa-clipboard-list"></i> 代墊明細紀錄：</div>`;
         evt.payers.forEach(p => {
+            // === v7.35：有品項明細就列品項（單價 × 數量＝小計），舊格式能解析也列；解析失敗才顯示原本備註 ===
+            const storedItems = (Array.isArray(p.items) && p.items.length) ? p.items : null;
+            const parsedItems = storedItems ? null : parseLegacyPayerItems(p.note, p.amount);
+            const showItems = storedItems || (parsedItems && parsedItems.length > 1 ? parsedItems : null);
             // === 代墊紀錄加入 Emoji ===
             detailsHtml += `<div class="flex justify-between items-center text-xs">
-                                <span class="text-gray-700"><strong>${getMemberEmoji(p.name)} ${p.name}</strong> 墊付${p.note ? '：「<span class="text-amber-700 font-medium">'+p.note+'</span>」' : ''}</span>
+                                <span class="text-gray-700"><strong>${getMemberEmoji(p.name)} ${p.name}</strong> 墊付${(!showItems && p.note) ? '：「<span class="text-amber-700 font-medium">'+p.note+'</span>」' : ''}</span>
                                 <span class="font-bold text-amber-700">$${p.amount}</span>
                             </div>`;
+            if (showItems) {
+                showItems.forEach(it => {
+                    const price = parseFloat(it.price) || 0;
+                    const qty = parseFloat(it.qty) || 0;
+                    detailsHtml += `<div class="flex justify-between items-center text-[11px] text-gray-500 pl-6">
+                                        <span>${it.item || '未命名'}　$${price.toLocaleString('en-US')} × ${qty}</span>
+                                        <span class="font-bold text-amber-700">$${Math.round(price * qty).toLocaleString('en-US')}</span>
+                                    </div>`;
+                });
+            }
         });
         detailsHtml += `</div>`;
 
@@ -2677,11 +2776,19 @@ document.getElementById('event-form').addEventListener('submit', async (e) => {
 
     let payersArr = []; let sharersArr = [];
     if (expenseCheckbox.checked) {
-        document.querySelectorAll('.payer-row').forEach(row => {
-            const name = row.querySelector('.payer-name').value.trim(); 
-            const amount = parseFloat(row.querySelector('.payer-amount').value) || 0;
-            const note = row.querySelector('.payer-note').value.trim();
-            if (name && amount > 0) payersArr.push({ name, amount, note });
+        document.querySelectorAll('.payer-card').forEach(card => {
+            const name = card.querySelector('.payer-name').value.trim();
+            const items = [];
+            let amount = 0;
+            card.querySelectorAll('.payer-item-row').forEach(row => {
+                const item = row.querySelector('.item-name').value.trim();
+                const price = parseFloat(row.querySelector('.item-price').value) || 0;
+                const qty = parseFloat(row.querySelector('.item-qty').value) || 0;
+                if (item || price > 0) { items.push({ item: item, price: price, qty: qty }); amount += price * qty; }
+            });
+            amount = Math.round(amount * 100) / 100;
+            const note = card.dataset.note || '';
+            if (name && amount > 0) payersArr.push({ name: name, amount: amount, note: note, items: items });
         });
         document.querySelectorAll('.sharer-row').forEach(row => {
             const name = row.querySelector('.sharer-name').value.trim(); const weight = parseFloat(row.querySelector('.sharer-weight').value) || 1;
