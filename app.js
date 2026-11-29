@@ -199,11 +199,11 @@ function openManualModal() {
     modal.className = 'fixed inset-0 bg-warm-900/60 backdrop-blur-sm z-[200] flex items-center justify-center p-4 animate-fade-in modal-backdrop';
     
     const manualContent = `
-        <h2 class="text-2xl font-extrabold text-warm-800 mb-4 border-b pb-2"><i class="fas fa-book-reader text-warm-500"></i> 溫馨家族行事曆 - v7.36 說明書</h2>
+        <h2 class="text-2xl font-extrabold text-warm-800 mb-4 border-b pb-2"><i class="fas fa-book-reader text-warm-500"></i> 溫馨家族行事曆 - v7.37 說明書</h2>
         
         <div class="space-y-6 text-sm text-gray-700 leading-relaxed">
             <section class="bg-gradient-to-r from-warm-50 to-rose-50 p-4 rounded-xl border border-warm-200 shadow-sm">
-                <h3 class="font-bold text-lg text-rose-700 mb-2 flex items-center gap-2"><i class="fas fa-star text-amber-500"></i> 近期升級亮點（v7.13–v7.36）</h3>
+                <h3 class="font-bold text-lg text-rose-700 mb-2 flex items-center gap-2"><i class="fas fa-star text-amber-500"></i> 近期升級亮點（v7.13–v7.37）</h3>
                 <ul class="list-disc pl-5 space-y-1 text-rose-900">
                     <li><b>👥 家族成員管理：</b>側邊欄就有「家族成員」按鈕，點了直接開。成員可以改名字、換頭像、刪除前會先顯示他參與了哪些行程；只換頭像不用輸密碼，改名字才要。</li>
                     <li><b>😊 頭像點一點就換：</b>新增或編輯成員時，頭像欄位下方有一排 Emoji（人物、動物、應景圖案）點一下就選用，也可以直接打自己喜歡的 Emoji。</li>
@@ -228,6 +228,7 @@ function openManualModal() {
                     <li><b>⛰️ 海拔標示移到天氣區：</b>行程詳情的海拔高度改顯示在天氣區正下方，緊貼天氣，一眼就看到。</li>
                     <li><b>⛰️ 海拔改為內建數值：</b>行程地點的海拔直接寫在程式裡（共 85 個地點），開詳情立刻顯示，不用等網路；字典查不到的地點才會再上網查詢。</li>
                     <li><b>🧾 代墊改品項明細：</b>代墊記帳改成一列一品項：品項、單價、數量填好，小計與每人合計、全部合計自動算好；以前備註寫的「營位1200*5=6000」這類舊資料會自動拆成品項列，金額不變，費用統計與分帳結算照樣正確。</li>
+                    <li><b>❌ 詳情頁關閉按鈕：</b>行程詳情右上角的 ✕ 改成白色實心圓底＋深色 ✕、加大到 44×44px，在黃色、紅色等彩色標題列上都看得清楚、手指點得到。</li>
                     <li><b>🧾 代墊備註再補一種寫法：</b>以前備註用空格寫的「粉腸270 豬心150 腰子200」這種品項＋數字連寫，現在也能自動拆成品項列；拆完加總不等於原金額的還是整筆顯示，數字不會跑掉。</li>
                 </ul>
             </section>
