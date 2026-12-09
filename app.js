@@ -1,6 +1,7 @@
-// ===== GitHub 儲存層（v7.40：取代 Firestore，資料存在 repo 的 data/*.json）=====
+// ===== GitHub 儲存層（v7.41：取代 Firestore，資料存在 repo 的 data/*.json）=====
 // 讀寫全部走 GitHub Contents API（api.github.com），不用 raw.githubusercontent（會快取舊資料）。
-// 寫入全部序列化（單一 promise queue），409 衝突時重讀 sha 再試，最多 3 次；最終失敗一定 alert，絕不無聲失敗。
+// 寫入全部序列化（單一 promise queue），409 衝突時重讀 sha 再試，最多 3 次；
+// v7.41：寫檔改背景執行（按儲存立刻關視窗），第一次失敗 3 秒後自動重試一次，再失敗才 alert，絕不無聲失敗。
 // token 不放在 repo 裡，存在各裝置 localStorage（key: gh_token），第一次使用時由設定畫面輸入。
 const GH_CONFIG = { owner: 'magician780-collab', repo: 'family-calendar', branch: 'main' };
 const GH_TOKEN_KEY = 'gh_token';
@@ -34,10 +35,14 @@ function ghFromBase64(b64) {
     return new TextDecoder().decode(bytes);
 }
 async function ghApi(path, method, body) {
+    const bodyStr = body ? JSON.stringify(body) : undefined;
+    // keepalive：關掉分頁時寫入仍有機會完成；瀏覽器限制 keepalive body < 64KB，超過就不用
+    const keepalive = !!bodyStr && new Blob([bodyStr]).size < 60000;
     return fetch('https://api.github.com' + path, {
         method,
         headers: { 'Authorization': 'Bearer ' + ghGetToken(), 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' },
-        body: body ? JSON.stringify(body) : undefined
+        body: bodyStr,
+        keepalive
     });
 }
 async function ghReadFile(key) {
@@ -65,7 +70,7 @@ async function ghWriteFile(key, data) {
             if (!sha) {
                 try { sha = (await ghReadFile(key)).sha; } catch (e) { sha = null; }
             }
-            const body = { message: '更新 ' + GH_FILES[key] + '（家族行事曆 v7.40）', content, branch: GH_CONFIG.branch };
+            const body = { message: '更新 ' + GH_FILES[key] + '（家族行事曆 v7.41）', content, branch: GH_CONFIG.branch };
             if (sha) body.sha = sha;
             const res = await ghApi('/repos/' + GH_CONFIG.owner + '/' + GH_CONFIG.repo + '/contents/' + GH_FILES[key], 'PUT', body);
             if (res.ok) {
@@ -85,9 +90,34 @@ async function ghWriteFile(key, data) {
     }).catch((err) => {
         if (err && err.isAuth) { handleAuthError(); return false; }
         console.warn('GitHub 寫入失敗', err);
-        setSyncStatus('⚠️ 未同步', false);
-        alert('⚠️ 儲存失敗：無法寫入 GitHub，請檢查網路連線後再試一次。');
         return false;
+    });
+}
+
+// 取當下記憶體內的最新資料（重試時用，避免用舊快照覆蓋新修改）
+function ghDataNow(key) {
+    if (key === 'events') return eventsStored;
+    if (key === 'members') return familyMembers;
+    if (key === 'announcements') return announcements;
+    if (key === 'note') { const el = document.getElementById('family-sticky-note'); return { content: el ? el.value : '' }; }
+    if (key === 'backups') return backups;
+    return null;
+}
+// 背景寫檔（v7.41）：立刻回傳、不等 GitHub；第一次失敗 3 秒後自動重試一次，再失敗才提示
+function ghSaveBackground(key, data) {
+    setSyncStatus('同步中…', false);
+    const first = data !== undefined ? data : ghDataNow(key);
+    ghWriteFile(key, first).then(ok => {
+        if (ok) return;
+        if (!ghGetToken()) return; // token 已失效，設定畫面會處理，不再重試
+        setTimeout(() => {
+            ghWriteFile(key, ghDataNow(key)).then(ok2 => {
+                if (ok2) return;
+                if (!ghGetToken()) return; // token 已失效，設定畫面會處理，不再跳儲存失敗
+                setSyncStatus('⚠️ 未同步', false);
+                alert('⚠️ 儲存失敗：無法寫入 GitHub，請檢查網路連線後再試一次。');
+            });
+        }, 3000);
     });
 }
 
@@ -126,7 +156,7 @@ function refreshMembersView() { familyMembers.sort((a, b) => a.name.localeCompar
 function refreshAnnouncementsView() { announcements.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')); renderAnnouncements(); updateAnnouncementBadge(); renderAnnouncementTicker(); }
 function sortBackups() { backups.sort((a, b) => new Date(b.exportDate) - new Date(a.exportDate)); }
 
-async function ghSaveEvents() { const ok = await ghWriteFile('events', eventsStored); if (ok) renderApp(); return ok; }
+async function ghSaveEvents() { ghSaveBackground('events'); renderApp(); return true; }
 async function ghAddEvent(stored) {
     if (!stored.id) stored.id = ghNewId('ev_');
     eventsStored.push(stored);
@@ -146,18 +176,18 @@ async function ghDeleteEvent(id) {
     return ghSaveEvents();
 }
 
-async function ghSaveMembers() { const ok = await ghWriteFile('members', familyMembers); if (ok) refreshMembersView(); return ok; }
+async function ghSaveMembers() { ghSaveBackground('members'); refreshMembersView(); return true; }
 async function ghAddMember(data) { data.id = ghNewId('mb_'); familyMembers.push(data); return ghSaveMembers(); }
 async function ghUpdateMember(id, patch) { const m = familyMembers.find(x => x.id === id); if (!m) return false; Object.assign(m, patch); return ghSaveMembers(); }
 async function ghDeleteMember(id) { familyMembers = familyMembers.filter(x => x.id !== id); return ghSaveMembers(); }
 
-async function ghSaveAnnouncements() { const ok = await ghWriteFile('announcements', announcements); if (ok) refreshAnnouncementsView(); return ok; }
+async function ghSaveAnnouncements() { ghSaveBackground('announcements'); refreshAnnouncementsView(); return true; }
 async function ghAddAnnouncement(data) { data.id = ghNewId('an_'); announcements.push(data); return ghSaveAnnouncements(); }
 async function ghUpdateAnnouncement(id, patch) { const a = announcements.find(x => x.id === id); if (!a) return false; Object.assign(a, patch); return ghSaveAnnouncements(); }
 async function ghDeleteAnnouncement(id) { announcements = announcements.filter(x => x.id !== id); return ghSaveAnnouncements(); }
 
-async function ghSaveNote(content) { return ghWriteFile('note', { content }); }
-async function ghSaveBackups() { const ok = await ghWriteFile('backups', backups); if (ok) updateAutoBackupLabel(); return ok; }
+async function ghSaveNote(content) { ghSaveBackground('note', { content }); return true; }
+async function ghSaveBackups() { ghSaveBackground('backups'); updateAutoBackupLabel(); return true; }
 
 function applyGhData(parts) {
     let eventsApplied = false;
@@ -228,7 +258,7 @@ async function ghPoll() {
     }
 }
 
-// ===== GitHub token 設定（v7.40：token 存在各裝置 localStorage，不放 repo）=====
+// ===== GitHub token 設定（v7.41：token 存在各裝置 localStorage，不放 repo）=====
 let tokenModalShown = false;
 function showTokenModal(mode) {
     const modal = document.getElementById('token-modal');
@@ -472,11 +502,11 @@ function openManualModal() {
     modal.className = 'fixed inset-0 bg-warm-900/60 backdrop-blur-sm z-[200] flex items-center justify-center p-4 animate-fade-in modal-backdrop';
     
     const manualContent = `
-        <h2 class="text-2xl font-extrabold text-warm-800 mb-4 border-b pb-2"><i class="fas fa-book-reader text-warm-500"></i> 溫馨家族行事曆 - v7.40 說明書</h2>
+        <h2 class="text-2xl font-extrabold text-warm-800 mb-4 border-b pb-2"><i class="fas fa-book-reader text-warm-500"></i> 溫馨家族行事曆 - v7.41 說明書</h2>
         
         <div class="space-y-6 text-sm text-gray-700 leading-relaxed">
             <section class="bg-gradient-to-r from-warm-50 to-rose-50 p-4 rounded-xl border border-warm-200 shadow-sm">
-                <h3 class="font-bold text-lg text-rose-700 mb-2 flex items-center gap-2"><i class="fas fa-star text-amber-500"></i> 近期升級亮點（v7.13–v7.40）</h3>
+                <h3 class="font-bold text-lg text-rose-700 mb-2 flex items-center gap-2"><i class="fas fa-star text-amber-500"></i> 近期升級亮點（v7.13–v7.41）</h3>
                 <ul class="list-disc pl-5 space-y-1 text-rose-900">
                     <li><b>👥 家族成員管理：</b>側邊欄就有「家族成員」按鈕，點了直接開。成員可以改名字、換頭像、刪除前會先顯示他參與了哪些行程；只換頭像不用輸密碼，改名字才要。</li>
                     <li><b>😊 頭像點一點就換：</b>新增或編輯成員時，頭像欄位下方有一排 Emoji（人物、動物、應景圖案）點一下就選用，也可以直接打自己喜歡的 Emoji。</li>
@@ -504,6 +534,7 @@ function openManualModal() {
                     <li><b>❌ 詳情頁關閉按鈕：</b>行程詳情右上角的 ✕ 改成白色實心圓底＋深色 ✕、加大到 44×44px，在黃色、紅色等彩色標題列上都看得清楚、手指點得到。</li>
                     <li><b>🧾 代墊備註再補一種寫法：</b>以前備註用空格寫的「粉腸270 豬心150 腰子200」這種品項＋數字連寫，現在也能自動拆成品項列；拆完加總不等於原金額的還是整筆顯示，數字不會跑掉。</li>
                     <li><b>📻 電台刪除修正：</b>內建第 5 台「微微笑廣播網」旁邊不再出現垃圾桶，只有自己加的自訂電台才能刪除；自訂電台存檔範圍也一併修正，不會再把內建電台重複存一份。</li>
+                    <li><b>⚡ 儲存立刻關閉：</b>新增、編輯或刪除行程時，按儲存馬上關掉視窗，資料在背景同步到 GitHub，右上角顯示「同步中…」→「已同步」；萬一同步失敗會跳出提醒，不會靜悄悄不見。</li>
                 </ul>
             </section>
             
@@ -805,10 +836,8 @@ ghInit();
 stickyNoteEl.addEventListener('input', () => {
     noteStatusEl.textContent = '儲存中...'; noteStatusEl.classList.remove('opacity-0');
     if (noteTimeout) clearTimeout(noteTimeout);
-    noteTimeout = setTimeout(async () => {
-        const ok = await ghSaveNote(stickyNoteEl.value);
-        if (ok) { noteStatusEl.textContent = '已同步'; setTimeout(() => noteStatusEl.classList.add('opacity-0'), 2000); }
-        else { noteStatusEl.textContent = '⚠️ 未同步'; }
+    noteTimeout = setTimeout(() => {
+        ghSaveNote(stickyNoteEl.value); // 背景寫檔，同步狀態由 ghSaveBackground / ghWriteFile 管理
     }, 1000);
 });
 
@@ -3070,16 +3099,16 @@ document.getElementById('event-form').addEventListener('submit', async (e) => {
         isWide: isWideChecked
     };
 
-    let saved = false;
+    // v7.41：寫檔改背景執行，記憶體已更新就立刻關視窗，不等 GitHub
     try {
-        if (currentEditingId) { saved = await ghUpdateEvent(currentEditingId, eventData); }
-        else { saved = await ghAddEvent(eventData); }
+        if (currentEditingId) { ghUpdateEvent(currentEditingId, eventData); }
+        else { ghAddEvent(eventData); }
     } catch (err) { console.warn('活動儲存失敗', err); }
-    if (saved) closeModal();
+    closeModal();
 });
 
-document.getElementById('btn-delete').addEventListener('click', async () => {
-    if (currentEditingId && confirm('確定要刪除嗎？')) { const ok = await ghDeleteEvent(currentEditingId); if (ok) closeModal(); }
+document.getElementById('btn-delete').addEventListener('click', () => {
+    if (currentEditingId && confirm('確定要刪除嗎？')) { ghDeleteEvent(currentEditingId); closeModal(); }
 });
 
 // === 家族專屬：固定吸附式電台播放器 ===

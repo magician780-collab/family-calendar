@@ -122,7 +122,7 @@
                 </div>
                 <textarea id="family-sticky-note" placeholder="隨手記下家庭瑣事..." class="w-full flex-1 bg-transparent border-none resize-none outline-none text-base text-amber-900 placeholder-amber-700/40 hide-scrollbar"></textarea>
             </div>
-            <div class="absolute top-5 right-5 text-xs text-gray-300 font-bold select-none">v7.40</div>
+            <div class="absolute top-5 right-5 text-xs text-gray-300 font-bold select-none">v7.41</div>
         </div>
 
         <div class="p-5 border-t border-warm-100 bg-white space-y-2 shrink-0 hidden md:block">
@@ -652,7 +652,7 @@
         </div>
     </div>
 
-    <!-- GitHub Token 設定（v7.40：token 存在各裝置 localStorage，不放 repo） -->
+    <!-- GitHub Token 設定（v7.41：token 存在各裝置 localStorage，不放 repo） -->
     <div id="token-modal" class="fixed inset-0 bg-warm-900/40 backdrop-blur-sm z-[70] hidden flex items-center justify-center p-4">
         <div class="bg-white w-full max-w-sm rounded-3xl shadow-2xl overflow-hidden modal-content" onclick="event.stopPropagation()">
             <div class="px-6 py-4 bg-warm-50 border-b">
@@ -676,6 +676,6 @@
             window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(e => console.log(e)); });
         }
     </script>
-    <script type="module" src="./app.js?v=7.40"></script>
+    <script type="module" src="./app.js?v=7.41"></script>
 </body>
 </html>
