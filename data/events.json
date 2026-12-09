@@ -1079,9 +1079,9 @@
     "lunarDay": null,
     "author": "寶兒",
     "color": "bg-emerald-400",
-    "photoUrl": null,
-    "videoUrl": null,
-    "fileUrl": null,
+    "photoUrl": "",
+    "videoUrl": "",
+    "fileUrl": "",
     "location": "空島露營區",
     "mapUrl": "https://maps.app.goo.gl/eAr3uTJJ8ouK8c2B9",
     "desc": "",
@@ -1092,9 +1092,27 @@
     "checklist": [],
     "isPoll": false,
     "pollOptions": [],
-    "isExpense": false,
-    "payers": [],
-    "sharers": [],
+    "isExpense": true,
+    "payers": [
+      {
+        "name": "阿城",
+        "amount": 4800,
+        "note": "",
+        "items": [
+          {
+            "item": "營位（訂金4帳）不含夜衝",
+            "price": 1200,
+            "qty": 4
+          }
+        ]
+      }
+    ],
+    "sharers": [
+      {
+        "name": "阿城",
+        "weight": 1
+      }
+    ],
     "isWide": false
   },
   {
