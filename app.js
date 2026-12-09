@@ -1,8 +1,12 @@
-// ===== GitHub 儲存層（v7.39：取代 Firestore，資料存在 repo 的 data/*.json）=====
+// ===== GitHub 儲存層（v7.40：取代 Firestore，資料存在 repo 的 data/*.json）=====
 // 讀寫全部走 GitHub Contents API（api.github.com），不用 raw.githubusercontent（會快取舊資料）。
 // 寫入全部序列化（單一 promise queue），409 衝突時重讀 sha 再試，最多 3 次；最終失敗一定 alert，絕不無聲失敗。
+// token 不放在 repo 裡，存在各裝置 localStorage（key: gh_token），第一次使用時由設定畫面輸入。
 const GH_CONFIG = { owner: 'magician780-collab', repo: 'family-calendar', branch: 'main' };
-// GH_TOKEN 由 gh-config.js（classic script，先於 app.js 載入）提供；未載入時為空字串，API 呼叫會失敗並提示。
+const GH_TOKEN_KEY = 'gh_token';
+function ghGetToken() { try { return (localStorage.getItem(GH_TOKEN_KEY) || '').trim(); } catch (e) { return ''; } }
+function ghSetToken(t) { try { localStorage.setItem(GH_TOKEN_KEY, t); } catch (e) {} }
+function ghClearToken() { try { localStorage.removeItem(GH_TOKEN_KEY); } catch (e) {} }
 const GH_FILES = { events: 'data/events.json', members: 'data/members.json', announcements: 'data/announcements.json', note: 'data/note.json', backups: 'data/backups.json' };
 let ghSha = { events: null, members: null, announcements: null, note: null, backups: null };
 let backups = [];
@@ -32,13 +36,14 @@ function ghFromBase64(b64) {
 async function ghApi(path, method, body) {
     return fetch('https://api.github.com' + path, {
         method,
-        headers: { 'Authorization': 'Bearer ' + (typeof GH_TOKEN !== 'undefined' ? GH_TOKEN : ''), 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' },
+        headers: { 'Authorization': 'Bearer ' + ghGetToken(), 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' },
         body: body ? JSON.stringify(body) : undefined
     });
 }
 async function ghReadFile(key) {
     const res = await ghApi('/repos/' + GH_CONFIG.owner + '/' + GH_CONFIG.repo + '/contents/' + GH_FILES[key] + '?ref=' + GH_CONFIG.branch, 'GET');
     if (res.status === 404) return { data: null, sha: null };
+    if (res.status === 401) { const err = new Error('token 無效'); err.isAuth = true; throw err; }
     if (!res.ok) throw new Error('讀取 ' + GH_FILES[key] + ' 失敗（HTTP ' + res.status + '）');
     const json = await res.json();
     ghSha[key] = json.sha;
@@ -60,7 +65,7 @@ async function ghWriteFile(key, data) {
             if (!sha) {
                 try { sha = (await ghReadFile(key)).sha; } catch (e) { sha = null; }
             }
-            const body = { message: '更新 ' + GH_FILES[key] + '（家族行事曆 v7.39）', content, branch: GH_CONFIG.branch };
+            const body = { message: '更新 ' + GH_FILES[key] + '（家族行事曆 v7.40）', content, branch: GH_CONFIG.branch };
             if (sha) body.sha = sha;
             const res = await ghApi('/repos/' + GH_CONFIG.owner + '/' + GH_CONFIG.repo + '/contents/' + GH_FILES[key], 'PUT', body);
             if (res.ok) {
@@ -69,6 +74,7 @@ async function ghWriteFile(key, data) {
                 setSyncStatus('已同步', true);
                 return true;
             }
+            if (res.status === 401) { const err = new Error('token 無效'); err.isAuth = true; throw err; }
             if (res.status === 409 && attempt < 3) {
                 try { ghSha[key] = (await ghReadFile(key)).sha; } catch (e) {}
                 continue;
@@ -77,6 +83,7 @@ async function ghWriteFile(key, data) {
         }
         return false;
     }).catch((err) => {
+        if (err && err.isAuth) { handleAuthError(); return false; }
         console.warn('GitHub 寫入失敗', err);
         setSyncStatus('⚠️ 未同步', false);
         alert('⚠️ 儲存失敗：無法寫入 GitHub，請檢查網路連線後再試一次。');
@@ -196,7 +203,9 @@ async function ghLoadAll() {
 
 let ghPollTimer = null;
 let ghLastPoll = 0;
+let ghVisibilityBound = false;
 async function ghPoll() {
+    if (!ghGetToken()) return;
     const now = Date.now();
     if (now - ghLastPoll < 10000) return;
     ghLastPoll = now;
@@ -213,22 +222,81 @@ async function ghPoll() {
         if (bk && bk.sha && bk.sha !== oldSha.backups) parts.bk = bk;
         if (parts.ev || parts.mb || parts.an || parts.nt || parts.bk) applyGhData(parts);
     } catch (e) {
+        if (e && e.isAuth) { handleAuthError(); return; }
         console.warn('GitHub 輪詢失敗', e);
         setSyncStatus('⚠️ 未同步', false);
     }
 }
 
+// ===== GitHub token 設定（v7.40：token 存在各裝置 localStorage，不放 repo）=====
+let tokenModalShown = false;
+function showTokenModal(mode) {
+    const modal = document.getElementById('token-modal');
+    const hint = document.getElementById('token-hint');
+    const errEl = document.getElementById('token-error');
+    const cancelBtn = document.getElementById('btn-cancel-token');
+    if (!modal) return;
+    const hints = {
+        first: '行事曆的資料存在 GitHub，這台裝置第一次使用，要先貼一次 token 才看得到行程。貼完只存在這台裝置上，之後就不用再貼了。',
+        invalid: '⚠️ 剛才那把 token 已經無效（可能被作廢或打錯了），請貼上新的 token。',
+        change: '貼上新的 token，存在這台裝置上，取代原本那把。'
+    };
+    if (hint) hint.textContent = hints[mode] || hints.first;
+    if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+    const wasHidden = modal.classList.contains('hidden');
+    const input = document.getElementById('token-input');
+    if (input) { if (wasHidden) input.value = ''; setTimeout(() => input.focus(), 100); }
+    if (cancelBtn) cancelBtn.classList.toggle('hidden', !ghGetToken());
+    modal.classList.remove('hidden');
+    tokenModalShown = true;
+}
+function hideTokenModal() {
+    const modal = document.getElementById('token-modal');
+    if (modal) modal.classList.add('hidden');
+    tokenModalShown = false;
+}
+function handleAuthError() {
+    ghClearToken();
+    setSyncStatus('⚠️ 未同步', false);
+    showTokenModal('invalid');
+}
+const _saveTokenBtn = document.getElementById('btn-save-token');
+if (_saveTokenBtn) _saveTokenBtn.addEventListener('click', () => {
+    if (typeof triggerHaptic === 'function') triggerHaptic();
+    const input = document.getElementById('token-input');
+    const errEl = document.getElementById('token-error');
+    const v = input ? input.value.trim() : '';
+    if (!v) {
+        if (errEl) { errEl.textContent = '請先貼上 token。'; errEl.classList.remove('hidden'); }
+        return;
+    }
+    ghSetToken(v);
+    hideTokenModal();
+    ghInit();
+});
+const _cancelTokenBtn = document.getElementById('btn-cancel-token');
+if (_cancelTokenBtn) _cancelTokenBtn.addEventListener('click', () => {
+    if (typeof triggerHaptic === 'function') triggerHaptic();
+    hideTokenModal();
+});
+
 async function ghInit() {
+    if (!ghGetToken()) { showTokenModal('first'); return; }
     try {
         await ghLoadAll();
         setSyncStatus('已同步', true);
     } catch (e) {
+        if (e && e.isAuth) { handleAuthError(); return; }
         console.warn('GitHub 資料載入失敗', e);
         setSyncStatus('⚠️ 未同步', false);
         alert('⚠️ 無法從 GitHub 讀取行事曆資料，請檢查網路連線後重新整理頁面。');
     }
+    if (ghPollTimer) clearInterval(ghPollTimer);
     ghPollTimer = setInterval(() => { ghPoll(); }, 60000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) ghPoll(); });
+    if (!ghVisibilityBound) {
+        ghVisibilityBound = true;
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) ghPoll(); });
+    }
 }
 
 // 頭像 Emoji 預設選項（點一下就選用）
@@ -404,11 +472,11 @@ function openManualModal() {
     modal.className = 'fixed inset-0 bg-warm-900/60 backdrop-blur-sm z-[200] flex items-center justify-center p-4 animate-fade-in modal-backdrop';
     
     const manualContent = `
-        <h2 class="text-2xl font-extrabold text-warm-800 mb-4 border-b pb-2"><i class="fas fa-book-reader text-warm-500"></i> 溫馨家族行事曆 - v7.39 說明書</h2>
+        <h2 class="text-2xl font-extrabold text-warm-800 mb-4 border-b pb-2"><i class="fas fa-book-reader text-warm-500"></i> 溫馨家族行事曆 - v7.40 說明書</h2>
         
         <div class="space-y-6 text-sm text-gray-700 leading-relaxed">
             <section class="bg-gradient-to-r from-warm-50 to-rose-50 p-4 rounded-xl border border-warm-200 shadow-sm">
-                <h3 class="font-bold text-lg text-rose-700 mb-2 flex items-center gap-2"><i class="fas fa-star text-amber-500"></i> 近期升級亮點（v7.13–v7.39）</h3>
+                <h3 class="font-bold text-lg text-rose-700 mb-2 flex items-center gap-2"><i class="fas fa-star text-amber-500"></i> 近期升級亮點（v7.13–v7.40）</h3>
                 <ul class="list-disc pl-5 space-y-1 text-rose-900">
                     <li><b>👥 家族成員管理：</b>側邊欄就有「家族成員」按鈕，點了直接開。成員可以改名字、換頭像、刪除前會先顯示他參與了哪些行程；只換頭像不用輸密碼，改名字才要。</li>
                     <li><b>😊 頭像點一點就換：</b>新增或編輯成員時，頭像欄位下方有一排 Emoji（人物、動物、應景圖案）點一下就選用，也可以直接打自己喜歡的 Emoji。</li>
@@ -3409,12 +3477,22 @@ localExportBtn.id = 'btn-export-local-json';
 localExportBtn.className = 'w-full py-2.5 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer border border-purple-200 mt-2';
 localExportBtn.innerHTML = '<i class="fas fa-file-download"></i> 下載備份檔至本機 (手機/電腦)';
 
+const changeTokenBtn = document.createElement('button');
+changeTokenBtn.id = 'btn-change-token';
+changeTokenBtn.className = 'w-full py-2.5 bg-gray-50 hover:bg-gray-100 text-gray-700 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer border border-gray-200 mt-2';
+changeTokenBtn.innerHTML = '<i class="fas fa-key"></i> 更換 GitHub token';
+changeTokenBtn.addEventListener('click', () => {
+    if (typeof triggerHaptic === 'function') triggerHaptic();
+    showTokenModal('change');
+});
+
 const btnExportJson = document.getElementById('btn-export-json');
 if (btnExportJson) {
     const backupSection = btnExportJson.closest('.space-y-2');
     if (backupSection) {
         backupSection.appendChild(localExportBtn); 
         backupSection.appendChild(exportIcsBtn);   
+        backupSection.appendChild(changeTokenBtn);
     }
 }
 

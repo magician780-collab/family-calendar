@@ -122,7 +122,7 @@
                 </div>
                 <textarea id="family-sticky-note" placeholder="隨手記下家庭瑣事..." class="w-full flex-1 bg-transparent border-none resize-none outline-none text-base text-amber-900 placeholder-amber-700/40 hide-scrollbar"></textarea>
             </div>
-            <div class="absolute top-5 right-5 text-xs text-gray-300 font-bold select-none">v7.39</div>
+            <div class="absolute top-5 right-5 text-xs text-gray-300 font-bold select-none">v7.40</div>
         </div>
 
         <div class="p-5 border-t border-warm-100 bg-white space-y-2 shrink-0 hidden md:block">
@@ -652,12 +652,30 @@
         </div>
     </div>
 
+    <!-- GitHub Token 設定（v7.40：token 存在各裝置 localStorage，不放 repo） -->
+    <div id="token-modal" class="fixed inset-0 bg-warm-900/40 backdrop-blur-sm z-[70] hidden flex items-center justify-center p-4">
+        <div class="bg-white w-full max-w-sm rounded-3xl shadow-2xl overflow-hidden modal-content" onclick="event.stopPropagation()">
+            <div class="px-6 py-4 bg-warm-50 border-b">
+                <h3 class="text-lg font-bold">🔑 設定 GitHub token</h3>
+            </div>
+            <div class="p-5 space-y-3">
+                <p id="token-hint" class="text-sm text-gray-600 leading-relaxed">行事曆的資料存在 GitHub，這台裝置第一次使用，要先貼一次 token 才看得到行程。貼完只存在這台裝置上，之後就不用再貼了。</p>
+                <input type="password" id="token-input" placeholder="貼上 token" autocomplete="off" class="w-full px-3 py-2.5 bg-gray-50 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-warm-400 font-mono">
+                <div id="token-error" class="hidden text-xs font-bold text-rose-600 px-1"></div>
+                <p class="text-[11px] text-gray-400 leading-relaxed">token 是用阿城的 GitHub 帳號發的，只對家族行事曆有效。不要傳給外人、不要貼在公開的地方。</p>
+                <div class="flex gap-2 pt-1">
+                    <button id="btn-cancel-token" class="hidden flex-1 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-600 rounded-xl font-bold text-sm">取消</button>
+                    <button id="btn-save-token" class="flex-1 py-2.5 bg-warm-500 hover:bg-warm-600 text-white rounded-xl font-bold text-sm">儲存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(e => console.log(e)); });
         }
     </script>
-    <script src="./gh-config.js?v=7.39"></script>
-    <script type="module" src="./app.js?v=7.39"></script>
+    <script type="module" src="./app.js?v=7.40"></script>
 </body>
 </html>

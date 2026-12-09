@@ -1,10 +1,9 @@
-const CACHE_NAME = 'family-calendar-v7.39';
+const CACHE_NAME = 'family-calendar-v7.40';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
     './style.css',
     './app.js',
-    './gh-config.js',
     './manifest.json',
     'https://cdn.tailwindcss.com',
     'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css',
@@ -49,7 +48,6 @@ self.addEventListener('fetch', (event) => {
         url.pathname === '/' ||
         url.pathname.endsWith('/index.html') ||
         url.pathname.endsWith('/app.js') ||
-        url.pathname.endsWith('/gh-config.js') ||
         url.pathname.endsWith('/style.css') ||
         url.pathname.endsWith('/manifest.json')
     );
