@@ -1,9 +1,10 @@
-const CACHE_NAME = 'family-calendar-v7.38';
+const CACHE_NAME = 'family-calendar-v7.39';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
     './style.css',
     './app.js',
+    './gh-config.js',
     './manifest.json',
     'https://cdn.tailwindcss.com',
     'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css',
@@ -39,8 +40,8 @@ self.addEventListener('activate', (event) => {
 
 // 攔截網路請求
 self.addEventListener('fetch', (event) => {
-    // 針對 Firestore 資料庫連線維持網路優先，靜態資源採用快取優先
-    if (event.request.url.includes('firestore.googleapis.com')) {
+    // GitHub API（資料讀寫）維持網路優先，絕不讀快取；靜態資源採用快取優先
+    if (event.request.url.includes('api.github.com')) {
         return;
     }
     const url = new URL(event.request.url);
@@ -48,6 +49,7 @@ self.addEventListener('fetch', (event) => {
         url.pathname === '/' ||
         url.pathname.endsWith('/index.html') ||
         url.pathname.endsWith('/app.js') ||
+        url.pathname.endsWith('/gh-config.js') ||
         url.pathname.endsWith('/style.css') ||
         url.pathname.endsWith('/manifest.json')
     );

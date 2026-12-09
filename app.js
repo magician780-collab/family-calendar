@@ -1,30 +1,235 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
-import { getFirestore, collection, addDoc, updateDoc, deleteDoc, doc, setDoc, getDoc, getDocs, onSnapshot, enableIndexedDbPersistence } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
+// ===== GitHub 儲存層（v7.39：取代 Firestore，資料存在 repo 的 data/*.json）=====
+// 讀寫全部走 GitHub Contents API（api.github.com），不用 raw.githubusercontent（會快取舊資料）。
+// 寫入全部序列化（單一 promise queue），409 衝突時重讀 sha 再試，最多 3 次；最終失敗一定 alert，絕不無聲失敗。
+const GH_CONFIG = { owner: 'magician780-collab', repo: 'family-calendar', branch: 'main' };
+// GH_TOKEN 由 gh-config.js（classic script，先於 app.js 載入）提供；未載入時為空字串，API 呼叫會失敗並提示。
+const GH_FILES = { events: 'data/events.json', members: 'data/members.json', announcements: 'data/announcements.json', note: 'data/note.json', backups: 'data/backups.json' };
+let ghSha = { events: null, members: null, announcements: null, note: null, backups: null };
+let backups = [];
+let eventsStored = [];
 
-const firebaseConfig = {
-  apiKey: "AIzaSyDYGym07ekiZgikCqVsAA9OfylxGAAvUp8",
-  authDomain: "family-calendar-2026-90f16.firebaseapp.com",
-  projectId: "family-calendar-2026-90f16",
-  storageBucket: "family-calendar-2026-90f16.firebasestorage.app",
-  messagingSenderId: "289688020199",
-  appId: "1:289688020199:web:0ccb2b321c7f437744ae42"
-};
+function setSyncStatus(text, ok) {
+    const el = document.getElementById('note-status');
+    if (!el) return;
+    el.textContent = text;
+    el.classList.remove('opacity-0');
+    if (ok) setTimeout(() => el.classList.add('opacity-0'), 2000);
+}
 
-const app = initializeApp(firebaseConfig);
-const db = getFirestore(app);
-enableIndexedDbPersistence(db).catch(() => {});
+function ghToBase64(str) {
+    const bytes = new TextEncoder().encode(str);
+    let bin = '';
+    const CHUNK = 0x8000;
+    for (let i = 0; i < bytes.length; i += CHUNK) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+    return btoa(bin);
+}
+function ghFromBase64(b64) {
+    const bin = atob(b64.replace(/\s/g, ''));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+}
+async function ghApi(path, method, body) {
+    return fetch('https://api.github.com' + path, {
+        method,
+        headers: { 'Authorization': 'Bearer ' + (typeof GH_TOKEN !== 'undefined' ? GH_TOKEN : ''), 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined
+    });
+}
+async function ghReadFile(key) {
+    const res = await ghApi('/repos/' + GH_CONFIG.owner + '/' + GH_CONFIG.repo + '/contents/' + GH_FILES[key] + '?ref=' + GH_CONFIG.branch, 'GET');
+    if (res.status === 404) return { data: null, sha: null };
+    if (!res.ok) throw new Error('讀取 ' + GH_FILES[key] + ' 失敗（HTTP ' + res.status + '）');
+    const json = await res.json();
+    ghSha[key] = json.sha;
+    const text = ghFromBase64(json.content || '');
+    return { data: text ? JSON.parse(text) : null, sha: json.sha };
+}
 
-document.querySelectorAll('input[name="event-color"]').forEach(radio => {
-    radio.classList.remove('sr-only');
-    radio.classList.add('absolute', 'opacity-0', 'w-0', 'h-0', '-z-10'); 
-});
-const eventForm = document.getElementById('event-form');
-if (eventForm) eventForm.classList.add('pb-8'); 
+let ghQueue = Promise.resolve();
+function ghEnqueue(task) {
+    const p = ghQueue.then(task, task);
+    ghQueue = p.catch(() => {});
+    return p;
+}
+async function ghWriteFile(key, data) {
+    return ghEnqueue(async () => {
+        const content = ghToBase64(JSON.stringify(data, null, 2));
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            let sha = ghSha[key];
+            if (!sha) {
+                try { sha = (await ghReadFile(key)).sha; } catch (e) { sha = null; }
+            }
+            const body = { message: '更新 ' + GH_FILES[key] + '（家族行事曆 v7.39）', content, branch: GH_CONFIG.branch };
+            if (sha) body.sha = sha;
+            const res = await ghApi('/repos/' + GH_CONFIG.owner + '/' + GH_CONFIG.repo + '/contents/' + GH_FILES[key], 'PUT', body);
+            if (res.ok) {
+                const json = await res.json();
+                if (json.content && json.content.sha) ghSha[key] = json.content.sha;
+                setSyncStatus('已同步', true);
+                return true;
+            }
+            if (res.status === 409 && attempt < 3) {
+                try { ghSha[key] = (await ghReadFile(key)).sha; } catch (e) {}
+                continue;
+            }
+            throw new Error('寫入 ' + GH_FILES[key] + ' 失敗（HTTP ' + res.status + '）');
+        }
+        return false;
+    }).catch((err) => {
+        console.warn('GitHub 寫入失敗', err);
+        setSyncStatus('⚠️ 未同步', false);
+        alert('⚠️ 儲存失敗：無法寫入 GitHub，請檢查網路連線後再試一次。');
+        return false;
+    });
+}
 
-const eventsRef = collection(db, 'familyEvents');
-const membersRef = collection(db, 'familyMembers');
-const announcementsRef = collection(db, 'familyAnnouncements');
-const noteRef = doc(db, 'familyNotes', 'mainNote');
+function ghNewId(prefix) {
+    return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+// 把儲存格式轉成畫面用的行程（農曆重複行程換算成今年的國曆日期；originalStart 保留原始日期）
+function normalizeEvent(data) {
+    let sDate = data.startDate;
+    let eDate = data.endDate || data.startDate;
+    if (data.isLunarRecurring && data.lunarMonth && data.lunarDay) {
+        try {
+            const solar = Lunar.fromYmd(currentDate.getFullYear(), data.lunarMonth, data.lunarDay).getSolar();
+            sDate = `${solar.getYear()}-${String(solar.getMonth()).padStart(2, '0')}-${String(solar.getDay()).padStart(2, '0')}`;
+            eDate = sDate;
+        } catch (e) {}
+    }
+    return {
+        id: data.id, title: data.title || '未命名活動', icon: data.icon || '',
+        startDate: sDate, endDate: eDate, originalStart: data.startDate,
+        isLunarRecurring: data.isLunarRecurring || false, lunarMonth: data.lunarMonth || null, lunarDay: data.lunarDay || null,
+        author: data.author || '家族成員', color: data.color || 'bg-rose-400',
+        photoUrl: data.photoUrl || null, videoUrl: data.videoUrl || null, fileUrl: data.fileUrl || null,
+        location: data.location || '', mapUrl: data.mapUrl || '',
+        desc: data.desc || '', weatherLoc: data.weatherLoc || '',
+        startTime: data.startTime || '', endTime: data.endTime || '',
+        isChecklist: data.isChecklist || false, checklist: JSON.parse(JSON.stringify(data.checklist || [])),
+        isPoll: data.isPoll || false, pollOptions: (data.pollOptions || []).map(o => ({ title: o.title, voters: [...(o.voters || [])] })),
+        isExpense: data.isExpense || false, payers: JSON.parse(JSON.stringify(data.payers || [])), sharers: JSON.parse(JSON.stringify(data.sharers || [])),
+        isWide: data.isWide || false
+    };
+}
+function refreshEventsView() { events = eventsStored.map(normalizeEvent); }
+function refreshMembersView() { familyMembers.sort((a, b) => a.name.localeCompare(b.name)); renderMemberManageList(); }
+function refreshAnnouncementsView() { announcements.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')); renderAnnouncements(); updateAnnouncementBadge(); renderAnnouncementTicker(); }
+function sortBackups() { backups.sort((a, b) => new Date(b.exportDate) - new Date(a.exportDate)); }
+
+async function ghSaveEvents() { const ok = await ghWriteFile('events', eventsStored); if (ok) renderApp(); return ok; }
+async function ghAddEvent(stored) {
+    if (!stored.id) stored.id = ghNewId('ev_');
+    eventsStored.push(stored);
+    refreshEventsView();
+    return ghSaveEvents();
+}
+async function ghUpdateEvent(id, patch) {
+    const s = eventsStored.find(e => e.id === id);
+    if (!s) return false;
+    Object.assign(s, patch);
+    refreshEventsView();
+    return ghSaveEvents();
+}
+async function ghDeleteEvent(id) {
+    eventsStored = eventsStored.filter(e => e.id !== id);
+    refreshEventsView();
+    return ghSaveEvents();
+}
+
+async function ghSaveMembers() { const ok = await ghWriteFile('members', familyMembers); if (ok) refreshMembersView(); return ok; }
+async function ghAddMember(data) { data.id = ghNewId('mb_'); familyMembers.push(data); return ghSaveMembers(); }
+async function ghUpdateMember(id, patch) { const m = familyMembers.find(x => x.id === id); if (!m) return false; Object.assign(m, patch); return ghSaveMembers(); }
+async function ghDeleteMember(id) { familyMembers = familyMembers.filter(x => x.id !== id); return ghSaveMembers(); }
+
+async function ghSaveAnnouncements() { const ok = await ghWriteFile('announcements', announcements); if (ok) refreshAnnouncementsView(); return ok; }
+async function ghAddAnnouncement(data) { data.id = ghNewId('an_'); announcements.push(data); return ghSaveAnnouncements(); }
+async function ghUpdateAnnouncement(id, patch) { const a = announcements.find(x => x.id === id); if (!a) return false; Object.assign(a, patch); return ghSaveAnnouncements(); }
+async function ghDeleteAnnouncement(id) { announcements = announcements.filter(x => x.id !== id); return ghSaveAnnouncements(); }
+
+async function ghSaveNote(content) { return ghWriteFile('note', { content }); }
+async function ghSaveBackups() { const ok = await ghWriteFile('backups', backups); if (ok) updateAutoBackupLabel(); return ok; }
+
+function applyGhData(parts) {
+    let eventsApplied = false;
+    if (parts.ev && Array.isArray(parts.ev.data)) {
+        eventsStored = parts.ev.data;
+        refreshEventsView();
+        eventsApplied = true;
+    }
+    if (parts.mb && Array.isArray(parts.mb.data)) {
+        familyMembers = parts.mb.data.map(m => ({ id: m.id, name: m.name, emoji: m.emoji || '👤' }));
+        refreshMembersView();
+    }
+    if (parts.an && Array.isArray(parts.an.data)) {
+        announcements = parts.an.data.map(d => ({ id: d.id, title: d.title || '公告', content: d.content || '', author: d.author || '', createdAt: d.createdAt || '' }));
+        refreshAnnouncementsView();
+    }
+    if (parts.nt && parts.nt.data) {
+        const c = parts.nt.data.content || '';
+        if (document.activeElement !== stickyNoteEl) stickyNoteEl.value = c;
+    }
+    if (parts.bk && Array.isArray(parts.bk.data)) {
+        backups = parts.bk.data;
+        sortBackups();
+    }
+    renderApp();
+    if (eventsApplied) {
+        scheduleAutoBackup();
+        updateAutoBackupLabel();
+        if (document.getElementById('map-modal') && !document.getElementById('map-modal').classList.contains('hidden')) {
+            renderFootprintMap();
+        }
+        if (selectedDateForModal) openDayModal(selectedDateForModal, false);
+        if (currentViewingId) openViewModal(currentViewingId);
+    }
+}
+
+async function ghLoadAll() {
+    const [ev, mb, an, nt, bk] = await Promise.all([
+        ghReadFile('events'), ghReadFile('members'), ghReadFile('announcements'), ghReadFile('note'), ghReadFile('backups')
+    ]);
+    applyGhData({ ev, mb, an, nt, bk });
+}
+
+let ghPollTimer = null;
+let ghLastPoll = 0;
+async function ghPoll() {
+    const now = Date.now();
+    if (now - ghLastPoll < 10000) return;
+    ghLastPoll = now;
+    const oldSha = { ...ghSha };
+    try {
+        const [ev, mb, an, nt, bk] = await Promise.all([
+            ghReadFile('events'), ghReadFile('members'), ghReadFile('announcements'), ghReadFile('note'), ghReadFile('backups')
+        ]);
+        const parts = { ev: null, mb: null, an: null, nt: null, bk: null };
+        if (ev && ev.sha && ev.sha !== oldSha.events) parts.ev = ev;
+        if (mb && mb.sha && mb.sha !== oldSha.members) parts.mb = mb;
+        if (an && an.sha && an.sha !== oldSha.announcements) parts.an = an;
+        if (nt && nt.sha && nt.sha !== oldSha.note) parts.nt = nt;
+        if (bk && bk.sha && bk.sha !== oldSha.backups) parts.bk = bk;
+        if (parts.ev || parts.mb || parts.an || parts.nt || parts.bk) applyGhData(parts);
+    } catch (e) {
+        console.warn('GitHub 輪詢失敗', e);
+        setSyncStatus('⚠️ 未同步', false);
+    }
+}
+
+async function ghInit() {
+    try {
+        await ghLoadAll();
+        setSyncStatus('已同步', true);
+    } catch (e) {
+        console.warn('GitHub 資料載入失敗', e);
+        setSyncStatus('⚠️ 未同步', false);
+        alert('⚠️ 無法從 GitHub 讀取行事曆資料，請檢查網路連線後重新整理頁面。');
+    }
+    ghPollTimer = setInterval(() => { ghPoll(); }, 60000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) ghPoll(); });
+}
 
 // 頭像 Emoji 預設選項（點一下就選用）
 // 注意：此定義必須放在檔案最上方，任何呼叫 renderAvatarChips 的程式都在它之後，否則會整頁壞掉（v7.18 教訓）
@@ -199,11 +404,11 @@ function openManualModal() {
     modal.className = 'fixed inset-0 bg-warm-900/60 backdrop-blur-sm z-[200] flex items-center justify-center p-4 animate-fade-in modal-backdrop';
     
     const manualContent = `
-        <h2 class="text-2xl font-extrabold text-warm-800 mb-4 border-b pb-2"><i class="fas fa-book-reader text-warm-500"></i> 溫馨家族行事曆 - v7.38 說明書</h2>
+        <h2 class="text-2xl font-extrabold text-warm-800 mb-4 border-b pb-2"><i class="fas fa-book-reader text-warm-500"></i> 溫馨家族行事曆 - v7.39 說明書</h2>
         
         <div class="space-y-6 text-sm text-gray-700 leading-relaxed">
             <section class="bg-gradient-to-r from-warm-50 to-rose-50 p-4 rounded-xl border border-warm-200 shadow-sm">
-                <h3 class="font-bold text-lg text-rose-700 mb-2 flex items-center gap-2"><i class="fas fa-star text-amber-500"></i> 近期升級亮點（v7.13–v7.38）</h3>
+                <h3 class="font-bold text-lg text-rose-700 mb-2 flex items-center gap-2"><i class="fas fa-star text-amber-500"></i> 近期升級亮點（v7.13–v7.39）</h3>
                 <ul class="list-disc pl-5 space-y-1 text-rose-900">
                     <li><b>👥 家族成員管理：</b>側邊欄就有「家族成員」按鈕，點了直接開。成員可以改名字、換頭像、刪除前會先顯示他參與了哪些行程；只換頭像不用輸密碼，改名字才要。</li>
                     <li><b>😊 頭像點一點就換：</b>新增或編輯成員時，頭像欄位下方有一排 Emoji（人物、動物、應景圖案）點一下就選用，也可以直接打自己喜歡的 Emoji。</li>
@@ -213,7 +418,7 @@ function openManualModal() {
                     <li><b>🔠 大字體切換：</b>右上角 A+ 按鈕可以把整站字體放大，長輩看更輕鬆。</li>
                     <li><b>📻 廣播五台：</b>右下角播放器有 A-Lin 串燒、露營家族背景音樂、A-Line 青春電台、城市廣播網、微微笑廣播網，還有音量滑桿。</li>
                     <li><b>💰 行程費用統計：</b>側邊欄一點就看每月、每年家庭活動花了多少，露營、聚餐、出遊分開算，誰代墊最多也一目了然（只統計有勾「費用分攤」的行程；標題以「範例」開頭的範例行程不列入統計）。</li>
-                    <li><b>🔄 自動備份：</b>打開行事曆超過 24 小時沒備份就自動備一份到雲端，最多留最近 7 份。</li>
+                    <li><b>🔄 自動備份：</b>打開行事曆超過 24 小時沒備份就自動備一份到 GitHub，最多留最近 7 份。</li>
                     <li><b>📜 回憶時間軸：</b>相簿牆多了時間軸切換，有照片的行程按月份直式排列，新的在上面。</li>
                     <li><b>🎄 節日動畫：</b>遇到節日自動換背景和漂浮動畫，聖誕節 12/1 起雪花和聖誕樹會飄下來。</li>
                     <li><b>⏰ 行程時間衝突提醒：</b>行程填了開始／結束時間後，若和同一天其他行程時間重疊，列表和詳情會顯示紅色提醒，存檔時也會再請你確認；沒寫時間的全天行程不納入判斷。</li>
@@ -257,7 +462,7 @@ function openManualModal() {
                 <ul class="list-disc pl-5 space-y-1">
                     <li><b>手錶同步：</b> 支援匯出 ICS 檔，直接同步至 Apple Watch (iOS 行事曆)。</li>
                     <li><b>專屬廣播電台：</b> 右下角內建音樂播放器，支援 YouTube 24H 直播與音樂網址，可邊看行程邊聽歌。</li>
-                    <li><b>離線備份：</b> 支援 JSON 檔案匯出至本機，或上傳至雲端備份，隨時可以時光倒流。</li>
+                    <li><b>離線備份：</b> 支援 JSON 檔案匯出至本機，或上傳至 GitHub 備份，隨時可以時光倒流。</li>
                 </ul>
             </section>
         </div>
@@ -528,39 +733,19 @@ Promise.all([fetchWeather(), fetchCWAAlerts()]).then(() => renderCalendar());
 const stickyNoteEl = document.getElementById('family-sticky-note');
 const noteStatusEl = document.getElementById('note-status');
 let noteTimeout = null;
-onSnapshot(noteRef, (docSnap) => { if (docSnap.exists() && document.activeElement !== stickyNoteEl) stickyNoteEl.value = docSnap.data().content || ''; });
+ghInit();
 stickyNoteEl.addEventListener('input', () => {
     noteStatusEl.textContent = '儲存中...'; noteStatusEl.classList.remove('opacity-0');
     if (noteTimeout) clearTimeout(noteTimeout);
     noteTimeout = setTimeout(async () => {
-        await setDoc(noteRef, { content: stickyNoteEl.value }, { merge: true });
-        noteStatusEl.textContent = '已同步'; setTimeout(() => noteStatusEl.classList.add('opacity-0'), 2000);
+        const ok = await ghSaveNote(stickyNoteEl.value);
+        if (ok) { noteStatusEl.textContent = '已同步'; setTimeout(() => noteStatusEl.classList.add('opacity-0'), 2000); }
+        else { noteStatusEl.textContent = '⚠️ 未同步'; }
     }, 1000);
 });
 
 // === 更新：成員資料庫加入 Emoji ===
-onSnapshot(membersRef, (snapshot) => {
-    familyMembers = [];
-    snapshot.forEach(doc => {
-        const data = doc.data();
-        familyMembers.push({ id: doc.id, name: data.name, emoji: data.emoji || '👤' });
-    });
-    familyMembers.sort((a, b) => a.name.localeCompare(b.name));
-    renderMemberManageList();
-});
 
-// ===== v7.27：家族公告欄（familyAnnouncements）即時同步 =====
-onSnapshot(announcementsRef, (snapshot) => {
-    announcements = [];
-    snapshot.forEach(docSnap => {
-        const data = docSnap.data();
-        announcements.push({ id: docSnap.id, title: data.title || '公告', content: data.content || '', author: data.author || '', createdAt: data.createdAt || '' });
-    });
-    announcements.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-    renderAnnouncements();
-    updateAnnouncementBadge();
-    renderAnnouncementTicker();
-});
 
 let editingMemberId = null;
 const escAttr = v => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -590,7 +775,7 @@ function renderMemberManageList() {
                 if (newName !== m.name && familyMembers.some(x => x.name === newName)) { errBox.textContent = '已有同名成員'; errBox.classList.remove('hidden'); return; }
                 const doSave = async () => {
                     if (newName !== m.name) await syncMemberRename(m.name, newName);
-                    await updateDoc(doc(db, 'familyMembers', m.id), { name: newName, emoji: newEmoji });
+                    await ghUpdateMember(m.id, { name: newName, emoji: newEmoji });
                     editingMemberId = null;
                     renderMemberManageList();
                 };
@@ -615,30 +800,30 @@ function renderMemberManageList() {
 
 // 改名字：同步更新所有行程裡的建立者、待辦負責人、分攤人、投票人
 async function syncMemberRename(oldName, newName) {
-    const updates = [];
-    events.forEach(evt => {
+    let changedAny = false;
+    eventsStored.forEach(stored => {
         const patch = {};
         let changed = false;
-        if (evt.author === oldName) { patch.author = newName; changed = true; }
-        if (evt.checklist && evt.checklist.some(it => it.assignee === oldName)) {
-            patch.checklist = evt.checklist.map(it => it.assignee === oldName ? { ...it, assignee: newName } : it);
+        if (stored.author === oldName) { patch.author = newName; changed = true; }
+        if (stored.checklist && stored.checklist.some(it => it.assignee === oldName)) {
+            patch.checklist = stored.checklist.map(it => it.assignee === oldName ? { ...it, assignee: newName } : it);
             changed = true;
         }
-        if (evt.payers && evt.payers.some(pp => pp.name === oldName)) {
-            patch.payers = evt.payers.map(pp => pp.name === oldName ? { ...pp, name: newName } : pp);
+        if (stored.payers && stored.payers.some(pp => pp.name === oldName)) {
+            patch.payers = stored.payers.map(pp => pp.name === oldName ? { ...pp, name: newName } : pp);
             changed = true;
         }
-        if (evt.sharers && evt.sharers.some(ss => ss.name === oldName)) {
-            patch.sharers = evt.sharers.map(ss => ss.name === oldName ? { ...ss, name: newName } : ss);
+        if (stored.sharers && stored.sharers.some(ss => ss.name === oldName)) {
+            patch.sharers = stored.sharers.map(ss => ss.name === oldName ? { ...ss, name: newName } : ss);
             changed = true;
         }
-        if (evt.pollOptions && evt.pollOptions.some(o => (o.voters || []).includes(oldName))) {
-            patch.pollOptions = evt.pollOptions.map(o => ({ title: o.title, voters: (o.voters || []).map(v => v === oldName ? newName : v) }));
+        if (stored.pollOptions && stored.pollOptions.some(o => (o.voters || []).includes(oldName))) {
+            patch.pollOptions = stored.pollOptions.map(o => ({ title: o.title, voters: (o.voters || []).map(v => v === oldName ? newName : v) }));
             changed = true;
         }
-        if (changed) updates.push(updateDoc(doc(eventsRef, evt.id), patch));
+        if (changed) { Object.assign(stored, patch); changedAny = true; }
     });
-    await Promise.all(updates);
+    if (changedAny) { refreshEventsView(); await ghSaveEvents(); }
 }
 
 // 算一個成員參與了多少行程（建立者／待辦／分攤／投票）
@@ -667,7 +852,7 @@ function deleteMember(m) {
         : `確定要刪除 ${m.name} 嗎？`;
     if (!confirm(msg)) return;
     requestAdminAccess(async () => {
-        await deleteDoc(doc(db, 'familyMembers', m.id));
+        await ghDeleteMember(m.id);
     });
 }
 
@@ -682,7 +867,7 @@ document.getElementById('btn-add-member').addEventListener('click', async () => 
     if (!nameStr) { if (errBox) { errBox.textContent = '請輸入成員名字'; errBox.classList.remove('hidden'); } return; }
     if (familyMembers.some(m => m.name === nameStr)) { if (errBox) { errBox.textContent = '已有同名成員，請換個名字'; errBox.classList.remove('hidden'); } return; }
     requestAdminAccess(async () => {
-        await addDoc(membersRef, { name: nameStr, emoji: emojiStr });
+        await ghAddMember({ name: nameStr, emoji: emojiStr });
         nameInput.value = '';
         emojiInput.value = '👤';
         renderAvatarChips(document.getElementById('new-member-emoji-picks'), emojiInput);
@@ -731,8 +916,9 @@ if (importGovBtn) {
                 let importedCount = 0;
                 for (const h of govHolidays) {
                     const isExist = events.some(e => e.title === h.title && e.startDate === h.startDate && e.author === '政府行事曆');
-                    if (!isExist) { await addDoc(eventsRef, h); importedCount++; }
+                    if (!isExist) { h.id = ghNewId('ev_'); eventsStored.push({ ...h }); importedCount++; }
                 }
+                if (importedCount > 0) { refreshEventsView(); await ghSaveEvents(); }
                 if (importedCount > 0) alert(`🎉 成功新增 ${targetYear} 年的 ${importedCount} 筆國定假日！`);
                 else alert(`ℹ️ 行事曆中已經有 ${targetYear} 年的國定假日了，無須重複匯入！`);
             } catch (err) { alert('匯入失敗，請檢查網路連線。'); }
@@ -760,7 +946,10 @@ if (importGovBtn && !document.getElementById('btn-cleanup-holidays')) {
                 }
                 if (duplicates.length === 0) return alert('✅ 目前行事曆中沒有發現重複的假日。');
                 if (confirm(`發現 ${duplicates.length} 筆重複的假日，確定要立即刪除嗎？`)) {
-                    for (const id of duplicates) await deleteDoc(doc(eventsRef, id));
+                    const dupSet = new Set(duplicates);
+                    eventsStored = eventsStored.filter(e => !dupSet.has(e.id));
+                    refreshEventsView();
+                    await ghSaveEvents();
                     alert(`🎉 成功清除 ${duplicates.length} 筆重複假日！`);
                 }
             } catch (err) { alert('清除失敗，請檢查網路連線。'); }
@@ -773,8 +962,8 @@ const importInput = document.getElementById('input-import-json');
 if (exportBtn && importInput) {
     const importLabel = importInput.parentElement;
     const sectionLabel = exportBtn.closest('.space-y-2').querySelector('label');
-    if (sectionLabel) sectionLabel.innerHTML = '☁️ 雲端備份與手機檔案匯入';
-    exportBtn.innerHTML = '<i class="fas fa-cloud-upload-alt"></i> 建立新備份至雲端';
+    if (sectionLabel) sectionLabel.innerHTML = '☁️ GitHub 備份與手機檔案匯入';
+    exportBtn.innerHTML = '<i class="fas fa-cloud-upload-alt"></i> 建立新備份至 GitHub';
     exportBtn.className = 'py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer';
 
     const cloudRestoreBtn = document.createElement('button');
@@ -820,14 +1009,16 @@ if (exportBtn && importInput) {
                 const eventsToImport = importedData.events || (Array.isArray(importedData) ? importedData : []);
                 const membersToImport = importedData.familyMembers || [];
 
-                for (const evt of events) await deleteDoc(doc(eventsRef, evt.id));
-                for (const ev of eventsToImport) { delete ev.id; await addDoc(eventsRef, ev); }
+                eventsStored = eventsToImport.map(ev => { const c = { ...ev }; c.id = ghNewId('ev_'); return c; });
+                refreshEventsView();
+                await ghSaveEvents();
 
-                for (const m of familyMembers) await deleteDoc(doc(membersRef, m.id));
-                for (const m of membersToImport) { delete m.id; await addDoc(membersRef, m); }
+                familyMembers = membersToImport.map(m => { const c = { ...m }; c.id = ghNewId('mb_'); c.emoji = c.emoji || '👤'; return c; });
+                await ghSaveMembers();
 
                 if (importedData.note !== undefined) {
-                    await setDoc(noteRef, { content: importedData.note }, { merge: true });
+                    await ghSaveNote(importedData.note);
+                    document.getElementById('family-sticky-note').value = importedData.note;
                 }
 
                 alert('🎉 檔案匯入成功！已成功載入您的完整紀錄。');
@@ -845,21 +1036,24 @@ if (exportBtn && importInput) {
 
     exportBtn.addEventListener('click', () => {
         requestAdminAccess(async () => {
-            if(!confirm('確定要將目前的「所有行程與成員」建立一份新備份到雲端嗎？')) return;
+            if(!confirm('確定要將目前的「所有行程與成員」建立一份新備份到 GitHub 嗎？')) return;
             triggerHaptic();
             try {
                 exportBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 備份中...'; exportBtn.disabled = true;
                 const backupData = { 
                     exportDate: new Date().toISOString(), 
-                    events: events,
+                    events: eventsStored,
                     familyMembers: familyMembers,
                     note: document.getElementById('family-sticky-note').value
                 };
-                const backupId = Date.now().toString();
-                await setDoc(doc(db, 'familyBackups', backupId), backupData);
-                alert('🎉 雲端備份成功！已建立一份包含成員的全新備份存檔。');
+                backupData.id = ghNewId('bk_');
+                backups.push(backupData);
+                sortBackups();
+                backups = backups.slice(0, 7);
+                await ghSaveBackups();
+                alert('🎉 GitHub 備份成功！已建立一份包含成員的全新備份存檔。');
             } catch (err) { alert('備份失敗，請檢查網路連線。'); } 
-            finally { exportBtn.innerHTML = '<i class="fas fa-cloud-upload-alt"></i> 建立新備份至雲端'; exportBtn.disabled = false; }
+            finally { exportBtn.innerHTML = '<i class="fas fa-cloud-upload-alt"></i> 建立新備份至 GitHub'; exportBtn.disabled = false; }
         });
     });
 
@@ -868,10 +1062,8 @@ if (exportBtn && importInput) {
             triggerHaptic();
             try {
                 cloudRestoreBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 讀取歷史...'; cloudRestoreBtn.disabled = true;
-                const snap = await getDocs(collection(db, 'familyBackups'));
-                if (snap.empty) { alert('☁️ 目前雲端沒有找到任何備份紀錄喔！請先建立備份。'); return; }
-                const backupsList = [];
-                snap.forEach(d => backupsList.push({ id: d.id, ...d.data() }));
+                if (backups.length === 0) { alert('☁️ 目前 GitHub 沒有找到任何備份紀錄喔！請先建立備份。'); return; }
+                const backupsList = [...backups];
                 backupsList.sort((a, b) => new Date(b.exportDate) - new Date(a.exportDate));
 
                 const modal = document.createElement('div');
@@ -911,23 +1103,25 @@ if (exportBtn && importInput) {
                                 const eventsToRestore = selectedBackup.events || [];
                                 const membersToRestore = selectedBackup.familyMembers || [];
 
-                                for (const evt of events) await deleteDoc(doc(eventsRef, evt.id));
-                                for (const ev of eventsToRestore) { delete ev.id; await addDoc(eventsRef, ev); }
+                                eventsStored = eventsToRestore.map(ev => { const c = { ...ev }; c.id = ghNewId('ev_'); return c; });
+                                refreshEventsView();
+                                await ghSaveEvents();
 
-                                for (const m of familyMembers) await deleteDoc(doc(membersRef, m.id));
-                                for (const m of membersToRestore) { delete m.id; await addDoc(membersRef, m); }
+                                familyMembers = membersToRestore.map(m => { const c = { ...m }; c.id = ghNewId('mb_'); c.emoji = c.emoji || '👤'; return c; });
+                                await ghSaveMembers();
 
                                 if (selectedBackup.note !== undefined) {
-                                    await setDoc(noteRef, { content: selectedBackup.note }, { merge: true });
+                                    await ghSaveNote(selectedBackup.note);
+                                    document.getElementById('family-sticky-note').value = selectedBackup.note;
                                 }
 
-                                alert('🎉 雲端還原大成功！已成功回到您選擇的歷史時間點。');
+                                alert('🎉 GitHub 還原大成功！已成功回到您選擇的歷史時間點。');
                                 document.getElementById('member-modal').classList.add('hidden');
                             } catch (err) { alert('寫入資料失敗，請檢查網路。'); }
                         }
                     };
                 });
-            } catch (err) { alert('讀取雲端歷史紀錄失敗，請檢查網路連線。'); } 
+            } catch (err) { alert('讀取 GitHub 歷史紀錄失敗，請檢查網路連線。'); } 
             finally { cloudRestoreBtn.innerHTML = '<i class="fas fa-history"></i> 選擇歷史紀錄還原'; cloudRestoreBtn.disabled = false; }
         });
     });
@@ -1263,15 +1457,15 @@ function saveAnnouncement() {
     if (!title) return alert('請輸入公告標題！');
     requestAdminAccess(async () => {
         const data = { title, content, author, createdAt: new Date().toISOString() };
-        if (editingAnnouncementId) await updateDoc(doc(announcementsRef, editingAnnouncementId), data);
-        else await addDoc(announcementsRef, data);
+        if (editingAnnouncementId) await ghUpdateAnnouncement(editingAnnouncementId, data);
+        else await ghAddAnnouncement(data);
         closeAnnouncementForm();
     });
 }
 function deleteAnnouncement(id) {
     requestAdminAccess(async () => {
         if (!confirm('確定要刪除這則公告嗎？')) return;
-        await deleteDoc(doc(announcementsRef, id));
+        await ghDeleteAnnouncement(id);
     });
 }
 document.getElementById('btn-open-announcements').addEventListener('click', openAnnouncementModal);
@@ -1400,16 +1594,15 @@ document.getElementById('btn-open-expense-stats').addEventListener('click', () =
 document.getElementById('btn-close-expense').addEventListener('click', () => { triggerHaptic(); document.getElementById('expense-modal').classList.add('hidden'); });
 document.getElementById('expense-year-select').addEventListener('change', (e) => { expenseStatsYear = parseInt(e.target.value); renderExpenseStats(); });
 
-// 自動備份：每天最多備份一次（開啟 App 時檢查，上次備份超過 24 小時就自動備一份到雲端，最多留 7 份）
+// 自動備份：每天最多備份一次（開啟 App 時檢查，上次備份超過 24 小時就自動備一份到 GitHub，最多留 7 份）
 let autoBackupScheduled = false;
 async function updateAutoBackupLabel() {
     const el = document.getElementById('auto-backup-status');
     if (!el) return;
     try {
-        const snap = await getDocs(collection(db, 'familyBackups'));
         let latest = null;
-        snap.forEach(d => {
-            const t = new Date(d.data().exportDate).getTime();
+        backups.forEach(b => {
+            const t = new Date(b.exportDate).getTime();
             if (!latest || t > latest) latest = t;
         });
         if (latest) {
@@ -1424,30 +1617,25 @@ async function updateAutoBackupLabel() {
 }
 async function autoBackupIfNeeded() {
     try {
-        const snap = await getDocs(collection(db, 'familyBackups'));
         let latest = null;
-        snap.forEach(d => {
-            const t = new Date(d.data().exportDate).getTime();
+        backups.forEach(b => {
+            const t = new Date(b.exportDate).getTime();
             if (!latest || t > latest) latest = t;
         });
         const now = Date.now();
         if (!latest || (now - latest) > 24 * 60 * 60 * 1000) {
             const backupData = {
+                id: ghNewId('bk_'),
                 exportDate: new Date().toISOString(),
-                events: events,
+                events: eventsStored,
                 familyMembers: familyMembers,
                 note: document.getElementById('family-sticky-note') ? document.getElementById('family-sticky-note').value : '',
                 auto: true
             };
-            await setDoc(doc(db, 'familyBackups', now.toString()), backupData);
-            // 只留最近 7 份，刪掉更舊的
-            const all = [];
-            snap.forEach(d => all.push({ id: d.id, t: new Date(d.data().exportDate).getTime() }));
-            all.push({ id: now.toString(), t: now });
-            all.sort((a, b) => b.t - a.t);
-            for (const old of all.slice(7)) {
-                await deleteDoc(doc(db, 'familyBackups', old.id));
-            }
+            backups.push(backupData);
+            sortBackups();
+            backups = backups.slice(0, 7);
+            await ghSaveBackups();
         }
         updateAutoBackupLabel();
     } catch (e) {
@@ -1685,45 +1873,6 @@ function getLocalYMD(d) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-onSnapshot(eventsRef, (snapshot) => {
-    events = [];
-    snapshot.forEach((docSnap) => {
-        const data = docSnap.data();
-        let sDate = data.startDate;
-        let eDate = data.endDate || data.startDate;
-        if (data.isLunarRecurring && data.lunarMonth && data.lunarDay) {
-            try {
-                const solar = Lunar.fromYmd(currentDate.getFullYear(), data.lunarMonth, data.lunarDay).getSolar();
-                sDate = `${solar.getYear()}-${String(solar.getMonth()).padStart(2, '0')}-${String(solar.getDay()).padStart(2, '0')}`;
-                eDate = sDate;
-            } catch(e) {}
-        }
-        events.push({
-            id: docSnap.id, title: data.title || '未命名活動', icon: data.icon || '',
-            startDate: sDate, endDate: eDate, originalStart: data.startDate,
-            isLunarRecurring: data.isLunarRecurring || false, lunarMonth: data.lunarMonth || null, lunarDay: data.lunarDay || null,
-            author: data.author || '家族成員', color: data.color || 'bg-rose-400',
-            photoUrl: data.photoUrl || null, videoUrl: data.videoUrl || null, fileUrl: data.fileUrl || null,
-            location: data.location || '', mapUrl: data.mapUrl || '',
-            desc: data.desc || '', weatherLoc: data.weatherLoc || '',
-            startTime: data.startTime || '', endTime: data.endTime || '',
-            isChecklist: data.isChecklist || false, checklist: data.checklist || [],
-            isPoll: data.isPoll || false, pollOptions: (data.pollOptions || []).map(o => ({ title: o.title, voters: o.voters || [] })),
-            isExpense: data.isExpense || false, payers: data.payers || [], sharers: data.sharers || [],
-            isWide: data.isWide || false
-        });
-    });
-    renderApp();
-    scheduleAutoBackup();
-    
-    // 更新地圖標記 (如果地圖有被打開過)
-    if (document.getElementById('map-modal') && !document.getElementById('map-modal').classList.contains('hidden')) {
-        renderFootprintMap();
-    }
-    
-    if (selectedDateForModal) openDayModal(selectedDateForModal, false);
-    if (currentViewingId) openViewModal(currentViewingId);
-});
 
 function renderApp() { renderCalendar(); renderUpcoming(); }
 
@@ -2486,11 +2635,13 @@ function openViewModal(id) {
                 <span class="text-[10px] bg-warm-50 text-warm-700 px-2 py-0.5 rounded-full font-bold flex items-center gap-1">${getMemberEmoji(item.assignee)} ${item.assignee || '未認領'}</span>
             `;
             row.querySelector('input').addEventListener('change', async (e) => {
-                let updatedChecklist = [...evt.checklist]; updatedChecklist[idx].done = e.target.checked;
-                await updateDoc(doc(eventsRef, evt.id), { checklist: updatedChecklist });
+                const cur = events.find(x => x.id === evt.id) || evt;
+                let updatedChecklist = cur.checklist.map(it => ({ ...it }));
+                updatedChecklist[idx].done = e.target.checked;
+                await ghUpdateEvent(evt.id, { checklist: updatedChecklist });
                 
                 const newDoneCount = updatedChecklist.filter(i => i.done).length;
-                if (newDoneCount === evt.checklist.length && window.confetti) {
+                if (newDoneCount === updatedChecklist.length && window.confetti) {
                     confetti({ particleCount: 150, spread: 80, origin: { y: 0.6 }, zIndex: 9999 });
                 }
             });
@@ -2539,19 +2690,21 @@ function openViewModal(id) {
             row.querySelector('button').addEventListener('click', async () => {
                 const currentVoter = voterSelect.value;
                 if (!currentVoter) return alert('請先在上方選擇您是哪位成員！');
-                let updated = evt.pollOptions.map(o => ({ title: o.title, voters: [...o.voters] }));
+                const cur = events.find(e => e.id === evt.id) || evt;
+                let updated = cur.pollOptions.map(o => ({ title: o.title, voters: [...o.voters] }));
                 updated.forEach(o => o.voters = o.voters.filter(n => n !== currentVoter));
                 updated[idx].voters.push(currentVoter);
-                await updateDoc(doc(eventsRef, evt.id), { pollOptions: updated });
+                await ghUpdateEvent(evt.id, { pollOptions: updated });
             });
             pollOptionsEl.appendChild(row);
         });
 
         finalizeBtn.onclick = async () => {
-            const winnerOpt = evt.pollOptions.reduce((prev, curr) => (curr.voters.length > prev.voters.length) ? curr : prev);
+            const cur = events.find(e => e.id === evt.id) || evt;
+            const winnerOpt = cur.pollOptions.reduce((prev, curr) => (curr.voters.length > prev.voters.length) ? curr : prev);
             if (!winnerOpt || winnerOpt.voters.length === 0) return alert('目前還沒有人投票喔！');
             if (confirm(`【家族投票總結報告】\n\n🎯 最高票勝出選項：${winnerOpt.title}\n📊 獲得票數：${winnerOpt.voters.length} 票\n\n確定要將此結果拍板定案為正式行程標題嗎？`)) {
-                await updateDoc(doc(eventsRef, evt.id), { title: winnerOpt.title, isPoll: false });
+                await ghUpdateEvent(evt.id, { title: winnerOpt.title, isPoll: false });
                 alert('🎉 已成功將最高票拍板定案！'); 
                 document.getElementById('view-modal').classList.add('hidden');
                 if (window.confetti) confetti({ particleCount: 200, spread: 100, origin: { y: 0.5 }, zIndex: 9999 });
@@ -2849,13 +3002,16 @@ document.getElementById('event-form').addEventListener('submit', async (e) => {
         isWide: isWideChecked
     };
 
-    if (currentEditingId) { await updateDoc(doc(eventsRef, currentEditingId), eventData); } 
-    else { await addDoc(eventsRef, eventData); }
-    closeModal();
+    let saved = false;
+    try {
+        if (currentEditingId) { saved = await ghUpdateEvent(currentEditingId, eventData); }
+        else { saved = await ghAddEvent(eventData); }
+    } catch (err) { console.warn('活動儲存失敗', err); }
+    if (saved) closeModal();
 });
 
 document.getElementById('btn-delete').addEventListener('click', async () => {
-    if (currentEditingId && confirm('確定要刪除嗎？')) { await deleteDoc(doc(eventsRef, currentEditingId)); closeModal(); }
+    if (currentEditingId && confirm('確定要刪除嗎？')) { const ok = await ghDeleteEvent(currentEditingId); if (ok) closeModal(); }
 });
 
 // === 家族專屬：固定吸附式電台播放器 ===
