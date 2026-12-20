@@ -70,7 +70,7 @@ async function ghWriteFile(key, data) {
             if (!sha) {
                 try { sha = (await ghReadFile(key)).sha; } catch (e) { sha = null; }
             }
-            const body = { message: '更新 ' + GH_FILES[key] + '（家族行事曆 v7.41）', content, branch: GH_CONFIG.branch };
+            const body = { message: '更新 ' + GH_FILES[key] + '（家族行事曆 v7.45）', content, branch: GH_CONFIG.branch };
             if (sha) body.sha = sha;
             const res = await ghApi('/repos/' + GH_CONFIG.owner + '/' + GH_CONFIG.repo + '/contents/' + GH_FILES[key], 'PUT', body);
             if (res.ok) {
@@ -502,11 +502,11 @@ function openManualModal() {
     modal.className = 'fixed inset-0 bg-warm-900/60 backdrop-blur-sm z-[200] flex items-center justify-center p-4 animate-fade-in modal-backdrop';
     
     const manualContent = `
-        <h2 class="text-2xl font-extrabold text-warm-800 mb-4 border-b pb-2"><i class="fas fa-book-reader text-warm-500"></i> 溫馨家族行事曆 - v7.41 說明書</h2>
+        <h2 class="text-2xl font-extrabold text-warm-800 mb-4 border-b pb-2"><i class="fas fa-book-reader text-warm-500"></i> 溫馨家族行事曆 - v7.45 說明書</h2>
         
         <div class="space-y-6 text-sm text-gray-700 leading-relaxed">
             <section class="bg-gradient-to-r from-warm-50 to-rose-50 p-4 rounded-xl border border-warm-200 shadow-sm">
-                <h3 class="font-bold text-lg text-rose-700 mb-2 flex items-center gap-2"><i class="fas fa-star text-amber-500"></i> 近期升級亮點（v7.13–v7.41）</h3>
+                <h3 class="font-bold text-lg text-rose-700 mb-2 flex items-center gap-2"><i class="fas fa-star text-amber-500"></i> 近期升級亮點（v7.13–v7.45）</h3>
                 <ul class="list-disc pl-5 space-y-1 text-rose-900">
                     <li><b>👥 家族成員管理：</b>側邊欄就有「家族成員」按鈕，點了直接開。成員可以改名字、換頭像、刪除前會先顯示他參與了哪些行程；只換頭像不用輸密碼，改名字才要。</li>
                     <li><b>😊 頭像點一點就換：</b>新增或編輯成員時，頭像欄位下方有一排 Emoji（人物、動物、應景圖案）點一下就選用，也可以直接打自己喜歡的 Emoji。</li>
@@ -534,6 +534,7 @@ function openManualModal() {
                     <li><b>❌ 詳情頁關閉按鈕：</b>行程詳情右上角的 ✕ 改成白色實心圓底＋深色 ✕、加大到 44×44px，在黃色、紅色等彩色標題列上都看得清楚、手指點得到。</li>
                     <li><b>🧾 代墊備註再補一種寫法：</b>以前備註用空格寫的「粉腸270 豬心150 腰子200」這種品項＋數字連寫，現在也能自動拆成品項列；拆完加總不等於原金額的還是整筆顯示，數字不會跑掉。</li>
                     <li><b>📻 電台刪除修正：</b>內建第 5 台「微微笑廣播網」旁邊不再出現垃圾桶，只有自己加的自訂電台才能刪除；自訂電台存檔範圍也一併修正，不會再把內建電台重複存一份。</li>
+                    <li><b>🔒 私下代買結算：</b>代墊品項可指定分攤人（點名字增減、按確定才套用）：全員分攤＝公開代墊，少選＝私下結算；已收的勾「已收結清」不計入結算。行程詳情公開明細常駐、私下明細預設收起點開才看，公開與私下進同一本帳互抵結算。</li>
                     <li><b>⚡ 儲存立刻關閉：</b>新增、編輯或刪除行程時，按儲存馬上關掉視窗，資料在背景同步到 GitHub，右上角顯示「同步中…」→「已同步」；萬一同步失敗會跳出提醒，不會靜悄悄不見。</li>
                 </ul>
             </section>
@@ -906,8 +907,12 @@ async function syncMemberRename(oldName, newName) {
             patch.checklist = stored.checklist.map(it => it.assignee === oldName ? { ...it, assignee: newName } : it);
             changed = true;
         }
-        if (stored.payers && stored.payers.some(pp => pp.name === oldName)) {
-            patch.payers = stored.payers.map(pp => pp.name === oldName ? { ...pp, name: newName } : pp);
+        if (stored.payers && stored.payers.some(pp => pp.name === oldName || (pp.items || []).some(it => Array.isArray(it.sharers) && it.sharers.includes(oldName)))) {
+            patch.payers = stored.payers.map(pp => ({
+                ...pp,
+                name: pp.name === oldName ? newName : pp.name,
+                items: (pp.items || []).map(it => Array.isArray(it.sharers) ? { ...it, sharers: it.sharers.map(n => n === oldName ? newName : n) } : it)
+            }));
             changed = true;
         }
         if (stored.sharers && stored.sharers.some(ss => ss.name === oldName)) {
@@ -1824,7 +1829,7 @@ const payersContainer = document.getElementById('payers-container');
 const sharersContainer = document.getElementById('sharers-container');
 expenseCheckbox.addEventListener('change', (e) => {
     expenseFields.classList.toggle('hidden', !e.target.checked);
-    if (e.target.checked && payersContainer.children.length === 0) { addPayerRow(); addSharerRow(); }
+    if (e.target.checked && payersContainer.children.length === 0) { addSharerRow(); addPayerRow(); }
 });
 
 // ===== v7.35：代墊改品項明細（品項、單價、數量＝小計，全部自動算）=====
@@ -1877,10 +1882,89 @@ function parseLegacyPayerItems(note, amount) {
 }
 // 某位代墊人要在編輯器／檢視顯示的品項列：有 items 就用它；舊格式就試解析；解析失敗整筆當一列
 function payerDisplayItems(p) {
-    if (Array.isArray(p.items) && p.items.length) return p.items.map(it => ({ item: it.item || '', price: parseFloat(it.price) || 0, qty: parseFloat(it.qty) || 0 }));
+    if (Array.isArray(p.items) && p.items.length) return p.items.map(it => ({ item: it.item || '', price: parseFloat(it.price) || 0, qty: parseFloat(it.qty) || 0, sharers: Array.isArray(it.sharers) ? [...it.sharers] : null, settled: !!it.settled }));
     const parsed = parseLegacyPayerItems(p.note, p.amount);
-    if (parsed) return parsed;
-    return [{ item: (p.note || '').trim() || '代墊', price: parseFloat(p.amount) || 0, qty: 1 }];
+    if (parsed) return parsed.map(it => ({ ...it, sharers: null, settled: false }));
+    return [{ item: (p.note || '').trim() || '代墊', price: parseFloat(p.amount) || 0, qty: 1, sharers: null, settled: false }];
+}
+// ===== v7.45：私下代買專業系統（品項指定分攤人、已收結清、一本帳結算）=====
+// 品項 sharers 未設定（舊資料）＝公開代墊，照分攤對象與份數分；
+// sharers 涵蓋全部分攤對象＝公開代墊；少選＝私下結算，指定分攤人均分；settled 已收結清不計入結算。
+function itemIsPublic(itemSharers, eventSharerNames) {
+    if (!Array.isArray(itemSharers)) return true;
+    if (!eventSharerNames.length) return itemSharers.length === 0;
+    return eventSharerNames.every(n => itemSharers.includes(n));
+}
+function expenseFlatItems(evt) {
+    const out = [];
+    (evt.payers || []).forEach(p => {
+        payerDisplayItems(p).forEach(it => out.push({
+            payer: p.name, item: it.item, price: it.price, qty: it.qty,
+            amount: (parseFloat(it.price) || 0) * (parseFloat(it.qty) || 0),
+            sharers: it.sharers, settled: !!it.settled
+        }));
+    });
+    return out;
+}
+function computeExpenseSettlement(evt) {
+    const eventSharers = evt.sharers || [];
+    const eventSharerNames = eventSharers.map(x => x.name).filter(Boolean);
+    const items = expenseFlatItems(evt);
+    const balances = {};
+    // 先依代墊人→分攤對象順序建帳，維持舊行程互抵配對順序不變
+    (evt.payers || []).forEach(p => { if (!(p.name in balances)) balances[p.name] = 0; });
+    eventSharers.forEach(x => { if (!(x.name in balances)) balances[x.name] = 0; });
+    let totalExpense = 0;
+    const hasPrivate = items.some(it => it.settled || !itemIsPublic(it.sharers, eventSharerNames));
+    items.forEach(it => {
+        totalExpense += it.amount;
+        if (it.settled || !(it.amount > 0)) return;
+        if (!itemIsPublic(it.sharers, eventSharerNames) && !(it.sharers && it.sharers.length)) return;
+        balances[it.payer] = (balances[it.payer] || 0) + it.amount;
+        if (itemIsPublic(it.sharers, eventSharerNames)) {
+            const totalWeight = eventSharers.reduce((sum, x) => sum + (parseFloat(x.weight) || 1), 0) || 1;
+            eventSharers.forEach(x => { balances[x.name] = (balances[x.name] || 0) - it.amount * (parseFloat(x.weight) || 1) / totalWeight; });
+        } else {
+            it.sharers.forEach(n => { balances[n] = (balances[n] || 0) - it.amount / it.sharers.length; });
+        }
+    });
+    const transactions = [];
+    if (!hasPrivate) {
+        // 無私下/已收品項：維持原互抵結算算法，舊行程結算不變
+        let debtors = [], creditors = [];
+        for (let name in balances) {
+            let b = Math.round(balances[name]);
+            if (b < -1) debtors.push({ name, amount: -b });
+            else if (b > 1) creditors.push({ name, amount: b });
+        }
+        let d = 0, c = 0;
+        while (d < debtors.length && c < creditors.length) {
+            let settleAmount = Math.min(debtors[d].amount, creditors[c].amount);
+            if (settleAmount > 0) transactions.push({ from: debtors[d].name, to: creditors[c].name, amount: settleAmount });
+            debtors[d].amount -= settleAmount;
+            creditors[c].amount -= settleAmount;
+            if (debtors[d].amount === 0) d++;
+            if (creditors[c].amount === 0) c++;
+        }
+    } else {
+        // 一本帳：依分攤對象順序互抵（與測試版驗證算法一致）
+        const order = [...eventSharerNames];
+        items.forEach(it => { if (!order.includes(it.payer)) order.push(it.payer); (it.sharers || []).forEach(n => { if (!order.includes(n)) order.push(n); }); });
+        Object.keys(balances).forEach(n => { if (!order.includes(n)) order.push(n); });
+        const net = {};
+        order.forEach(n => net[n] = Math.round(balances[n] || 0));
+        const cred = order.filter(n => net[n] > 0).map(n => [n, net[n]]);
+        const debt = order.filter(n => net[n] < 0).map(n => [n, -net[n]]);
+        cred.forEach(c => { debt.forEach(d => {
+            if (c[1] <= 0 || d[1] <= 0) return;
+            const amt = Math.min(c[1], d[1]);
+            if (amt > 2 || c[1] - amt === 0) { transactions.push({ from: d[0], to: c[0], amount: amt }); c[1] -= amt; d[1] -= amt; }
+        }); });
+    }
+    return { items, balances, totalExpense, transactions, eventSharerNames };
+}
+function currentSharerNames() {
+    return [...sharersContainer.querySelectorAll('.sharer-name')].map(el => el.value.trim()).filter(Boolean);
 }
 // 依畫面上的品項列即時重算：每人合計＋全部合計
 function updateExpenseTotals() {
@@ -1893,6 +1977,11 @@ function updateExpenseTotals() {
             const sub = price * qty;
             total += sub;
             row.querySelector('.item-subtotal').textContent = '小計 $' + Math.round(sub).toLocaleString('en-US');
+            const perEl = row.querySelector('.item-per-person');
+            if (perEl) {
+                const eff = rowEffectiveSharers(row);
+                perEl.textContent = eff.length ? ('・每人約 $' + Math.round(sub / eff.length).toLocaleString('en-US')) : '';
+            }
         });
         grand += total;
         const badge = card.querySelector('.payer-total');
@@ -1901,12 +1990,63 @@ function updateExpenseTotals() {
     const gt = document.getElementById('expense-grand-total-amount');
     if (gt) gt.textContent = '$' + Math.round(grand).toLocaleString('en-US');
 }
-function addPayerItemRow(itemsEl, item = '', price = '', qty = 1) {
+function rowStoredSharers(row) {
+    try { return row.dataset.sharers ? JSON.parse(row.dataset.sharers) : null; } catch (e) { return null; }
+}
+function rowEditingSharers(row) {
+    try { return row.dataset.editing ? JSON.parse(row.dataset.editing) : null; } catch (e) { return null; }
+}
+function rowEffectiveSharers(row) {
+    const ed = rowEditingSharers(row);
+    if (ed) return ed;
+    const stored = rowStoredSharers(row);
+    if (stored) return stored;
+    return currentSharerNames();
+}
+function renderItemChips(row) {
+    const names = currentSharerNames();
+    const stored = rowStoredSharers(row);
+    const editing = rowEditingSharers(row);
+    const eff = rowEffectiveSharers(row);
+    const chipNames = [...names];
+    [...(stored || []), ...(editing || [])].forEach(n => { if (!chipNames.includes(n)) chipNames.push(n); });
+    const pub = itemIsPublic(stored, names);
+    const tag = row.querySelector('.item-tag');
+    if (tag) {
+        tag.textContent = pub ? '公開代墊' : '私下結算';
+        tag.className = 'item-tag shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full ' + (pub ? 'bg-green-100 text-green-800' : 'bg-purple-100 text-purple-700');
+    }
+    const chipsEl = row.querySelector('.item-chips');
+    if (chipsEl) {
+        chipsEl.innerHTML = chipNames.length ? chipNames.map(n =>
+            `<button type="button" class="item-chip px-2.5 py-1 rounded-full text-xs border ${eff.includes(n) ? 'bg-purple-600 text-white border-purple-600 font-bold' : 'bg-white text-gray-600 border-gray-300'}" data-name="${n}">${n}</button>`
+        ).join('') : '<span class="text-[11px] text-gray-400">先在下方新增分攤成員</span>';
+        chipsEl.querySelectorAll('.item-chip').forEach(chip => chip.addEventListener('click', () => {
+            let ed = rowEditingSharers(row);
+            if (!ed) ed = [...rowEffectiveSharers(row)];
+            const n = chip.dataset.name;
+            ed = ed.includes(n) ? ed.filter(x => x !== n) : [...ed, n];
+            row.dataset.editing = JSON.stringify(ed);
+            renderItemChips(row);
+            updateExpenseTotals();
+        }));
+    }
+    const foot = row.querySelector('.item-confirm-foot');
+    if (foot) foot.classList.toggle('hidden', !editing);
+}
+function refreshAllItemChips() {
+    document.querySelectorAll('.payer-item-row').forEach(row => renderItemChips(row));
+    updateExpenseTotals();
+}
+function addPayerItemRow(itemsEl, item = '', price = '', qty = 1, sharers = null, settled = false) {
     const row = document.createElement('div');
     row.className = 'payer-item-row bg-amber-50/70 border border-amber-100 rounded-xl p-2 space-y-1.5';
+    if (Array.isArray(sharers)) row.dataset.sharers = JSON.stringify(sharers);
+    const escAttr = v => String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;');
     row.innerHTML = `
         <div class="flex items-center gap-2">
-            <input type="text" placeholder="品項（例：營位）" value="${item}" class="item-name flex-1 min-w-0 px-2 py-2 bg-white border rounded-lg text-base outline-none">
+            <span class="item-tag shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full bg-green-100 text-green-800">公開代墊</span>
+            <input type="text" placeholder="品項（例：營位）" value="${escAttr(item)}" class="item-name flex-1 min-w-0 px-2 py-2 bg-white border rounded-lg text-base outline-none">
             <button type="button" class="item-del shrink-0 text-rose-400 p-2.5 text-base"><i class="fas fa-trash-alt"></i></button>
         </div>
         <div class="flex items-center gap-2">
@@ -1914,9 +2054,32 @@ function addPayerItemRow(itemsEl, item = '', price = '', qty = 1) {
             <label class="flex items-center gap-1 flex-1 min-w-0 text-xs font-bold text-gray-500">數量 ×<input type="number" min="0" step="0.5" inputmode="decimal" placeholder="1" value="${qty}" class="item-qty w-full min-w-0 px-2 py-2 bg-white border rounded-lg text-base outline-none"></label>
             <span class="item-subtotal shrink-0 font-extrabold text-amber-800 text-sm whitespace-nowrap">小計 $0</span>
         </div>
+        <div class="pt-1 border-t border-dashed border-amber-200">
+            <span class="text-[11px] text-gray-500">誰分攤（點名字增減，點完按確定）<span class="item-per-person"></span></span>
+            <div class="item-chips flex flex-wrap gap-1.5 mt-1"></div>
+            <div class="item-confirm-foot hidden flex gap-2 mt-2">
+                <button type="button" class="item-confirm flex-1 py-2 bg-purple-600 text-white rounded-xl font-bold text-sm">確定</button>
+                <button type="button" class="item-cancel flex-1 py-2 bg-gray-100 text-gray-700 rounded-xl font-bold text-sm">取消</button>
+            </div>
+            <label class="flex items-center gap-1.5 mt-2 text-xs text-gray-600 cursor-pointer"><input type="checkbox" class="item-settled w-4 h-4" ${settled ? 'checked' : ''}> 已收結清（不計入結算）</label>
+        </div>
     `;
     row.querySelector('.item-del').addEventListener('click', () => { row.remove(); updateExpenseTotals(); });
+    row.querySelector('.item-confirm').addEventListener('click', () => {
+        const ed = rowEditingSharers(row);
+        if (ed && ed.length === 0) { alert('至少選一位分攤人，或按取消還原。'); return; }
+        if (ed) row.dataset.sharers = JSON.stringify(ed);
+        delete row.dataset.editing;
+        renderItemChips(row);
+        updateExpenseTotals();
+    });
+    row.querySelector('.item-cancel').addEventListener('click', () => {
+        delete row.dataset.editing;
+        renderItemChips(row);
+        updateExpenseTotals();
+    });
     itemsEl.appendChild(row);
+    renderItemChips(row);
     return row;
 }
 function addPayerRow(name = '', amount = '', note = '', items = null) {
@@ -1936,9 +2099,9 @@ function addPayerRow(name = '', amount = '', note = '', items = null) {
     if (!name && !note && !items) {
         addPayerItemRow(itemsEl, '', '', 1);
     } else {
-        payerDisplayItems({ name: name, amount: amount, note: note, items: items }).forEach(it => addPayerItemRow(itemsEl, it.item, it.price, it.qty));
+        payerDisplayItems({ name: name, amount: amount, note: note, items: items }).forEach(it => addPayerItemRow(itemsEl, it.item, it.price, it.qty, it.sharers, it.settled));
     }
-    card.querySelector('.btn-add-item').addEventListener('click', () => { addPayerItemRow(itemsEl, '', '', 1); updateExpenseTotals(); });
+    card.querySelector('.btn-add-item').addEventListener('click', () => { addPayerItemRow(itemsEl, '', '', 1, currentSharerNames()); updateExpenseTotals(); });
     card.querySelector('.payer-del').addEventListener('click', () => { card.remove(); updateExpenseTotals(); updateUniqueSelects('payers-container', '.payer-name'); });
     card.querySelector('.payer-name').addEventListener('change', () => { updateUniqueSelects('payers-container', '.payer-name'); });
     payersContainer.appendChild(card);
@@ -1959,8 +2122,8 @@ function addSharerRow(name = '', weight = 1) {
         </div>
         <button type="button" class="text-rose-400 p-1"><i class="fas fa-trash-alt"></i></button>
     `;
-    row.querySelector('button').addEventListener('click', () => { row.remove(); updateUniqueSelects('sharers-container', '.sharer-name'); });
-    row.querySelector('.sharer-name').addEventListener('change', () => { updateUniqueSelects('sharers-container', '.sharer-name'); });
+    row.querySelector('button').addEventListener('click', () => { row.remove(); updateUniqueSelects('sharers-container', '.sharer-name'); refreshAllItemChips(); });
+    row.querySelector('.sharer-name').addEventListener('change', () => { updateUniqueSelects('sharers-container', '.sharer-name'); refreshAllItemChips(); });
     sharersContainer.appendChild(row);
     updateUniqueSelects('sharers-container', '.sharer-name');
 }
@@ -2338,8 +2501,8 @@ function openModal(id = null) {
             }
             if (evt.isExpense) {
                 expenseCheckbox.checked = true; expenseFields.classList.remove('hidden');
-                (evt.payers || []).forEach(p => addPayerRow(p.name, p.amount, p.note, p.items));
                 (evt.sharers || []).forEach(s => addSharerRow(s.name, s.weight));
+                (evt.payers || []).forEach(p => addPayerRow(p.name, p.amount, p.note, p.items));
             }
         }
     } else {
@@ -2813,85 +2976,43 @@ function openViewModal(id) {
     const expenseContainer = document.getElementById('view-expense-container');
     const expenseDetails = document.getElementById('view-expense-details');
     if (evt.isExpense && evt.payers && evt.payers.length > 0) {
-        let balances = {};
-        let totalExpense = 0;
+        // v7.45：一本帳結算（公開代墊＋私下結算＋指定分攤），已收結清不計
+        const { items, totalExpense, transactions, eventSharerNames } = computeExpenseSettlement(evt);
+        const escHtml = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+        const totalWeight = (evt.sharers || []).reduce((sum, x) => sum + (parseFloat(x.weight) || 1), 0) || 1;
+        const itemRowHtml = it => {
+            const pub = itemIsPublic(it.sharers, eventSharerNames);
+            const shareNames = pub ? eventSharerNames : (it.sharers || []);
+            const per = pub ? it.amount / totalWeight : (shareNames.length ? it.amount / shareNames.length : 0);
+            return `<div class="flex justify-between items-center gap-2 bg-white border border-amber-100 rounded-xl px-3 py-2 ${it.settled ? 'opacity-55' : ''}">
+                        <span class="min-w-0">
+                            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${pub ? 'bg-green-100 text-green-800' : 'bg-purple-100 text-purple-700'}">${pub ? '公開代墊' : '私下結算'}</span>
+                            <span class="font-bold text-gray-800">${escHtml(it.item || '未命名')}</span>
+                            <span class="block text-[11px] text-gray-500 mt-0.5">${getMemberEmoji(it.payer)} ${escHtml(it.payer)} 代買／先付 → ${shareNames.map(n => escHtml(n)).join('、') || '未選分攤人'} 分攤・每人約 $${Math.round(per).toLocaleString()}${it.settled ? '・已收結清' : ''}</span>
+                        </span>
+                        <span class="font-extrabold text-amber-700 whitespace-nowrap">$${Math.round(it.amount).toLocaleString()}</span>
+                    </div>`;
+        };
+        const pubItems = items.filter(it => itemIsPublic(it.sharers, eventSharerNames));
+        const priItems = items.filter(it => !itemIsPublic(it.sharers, eventSharerNames));
+        const priUnsettled = priItems.filter(it => !it.settled).reduce((sum, it) => sum + it.amount, 0);
 
-        evt.payers.forEach(p => {
-            let amt = parseFloat(p.amount) || 0;
-            balances[p.name] = (balances[p.name] || 0) + amt;
-            totalExpense += amt;
-        });
-
-        let totalWeight = (evt.sharers || []).reduce((sum, s) => sum + (parseFloat(s.weight) || 1), 0) || 1;
-        let perWeightAmount = totalExpense / totalWeight;
-
-        (evt.sharers || []).forEach(s => {
-            let shareAmt = perWeightAmount * (parseFloat(s.weight) || 1);
-            balances[s.name] = (balances[s.name] || 0) - shareAmt;
-        });
-
-        let debtors = [];
-        let creditors = [];
-        for (let name in balances) {
-            let b = Math.round(balances[name]);
-            if (b < -1) debtors.push({ name, amount: -b });
-            else if (b > 1) creditors.push({ name, amount: b });
+        let html = `<div class="text-[11px] font-bold text-amber-800 mb-1 flex items-center gap-1"><i class="fas fa-clipboard-list"></i> 公開代墊明細：</div>
+                    <div class="space-y-1.5 mb-3">${pubItems.length ? pubItems.map(itemRowHtml).join('') : '<div class="text-xs text-gray-400">目前沒有公開代墊品項</div>'}</div>`;
+        if (priItems.length) {
+            html += `<div class="text-[11px] font-bold text-purple-700 mb-1 flex items-center gap-1"><i class="fas fa-lock"></i> 私下結算明細：</div>
+                    <button type="button" id="view-private-toggle" class="w-full py-2.5 bg-purple-50 border border-purple-200 text-purple-700 rounded-xl font-bold text-xs mb-2">🔒 私下明細（${priItems.length} 筆，未收 $${Math.round(priUnsettled).toLocaleString()}）預設收起 — 點開查看</button>
+                    <div id="view-private-items" class="space-y-1.5 mb-3 hidden">${priItems.map(itemRowHtml).join('')}</div>`;
         }
-
-        let transactions = [];
-        let d = 0, c = 0;
-        while (d < debtors.length && c < creditors.length) {
-            let debtor = debtors[d];
-            let creditor = creditors[c];
-            let settleAmount = Math.min(debtor.amount, creditor.amount);
-
-            if (settleAmount > 0) {
-                transactions.push({ from: debtor.name, to: creditor.name, amount: settleAmount });
-            }
-
-            debtor.amount -= settleAmount;
-            creditor.amount -= settleAmount;
-
-            if (debtor.amount === 0) d++;
-            if (creditor.amount === 0) c++;
-        }
-
-        let detailsHtml = `<div class="mb-3 space-y-1.5 bg-white/60 p-2.5 rounded-xl border border-amber-200/60 shadow-sm">
-                            <div class="text-[11px] font-bold text-amber-800 mb-1 flex items-center gap-1"><i class="fas fa-clipboard-list"></i> 代墊明細紀錄：</div>`;
-        evt.payers.forEach(p => {
-            // === v7.35：有品項明細就列品項（單價 × 數量＝小計），舊格式能解析也列；解析失敗才顯示原本備註 ===
-            const storedItems = (Array.isArray(p.items) && p.items.length) ? p.items : null;
-            const parsedItems = storedItems ? null : parseLegacyPayerItems(p.note, p.amount);
-            const showItems = storedItems || (parsedItems && parsedItems.length > 1 ? parsedItems : null);
-            // === 代墊紀錄加入 Emoji ===
-            detailsHtml += `<div class="flex justify-between items-center text-xs">
-                                <span class="text-gray-700"><strong>${getMemberEmoji(p.name)} ${p.name}</strong> 墊付${(!showItems && p.note) ? '：「<span class="text-amber-700 font-medium">'+p.note+'</span>」' : ''}</span>
-                                <span class="font-bold text-amber-700">$${p.amount}</span>
-                            </div>`;
-            if (showItems) {
-                showItems.forEach(it => {
-                    const price = parseFloat(it.price) || 0;
-                    const qty = parseFloat(it.qty) || 0;
-                    detailsHtml += `<div class="flex justify-between items-center text-[11px] text-gray-500 pl-6">
-                                        <span>${it.item || '未命名'}　$${price.toLocaleString('en-US')} × ${qty}</span>
-                                        <span class="font-bold text-amber-700">$${Math.round(price * qty).toLocaleString('en-US')}</span>
-                                    </div>`;
-                });
-            }
-        });
-        detailsHtml += `</div>`;
-
-        let html = detailsHtml + `<div class="font-bold border-b border-amber-200 pb-2 mb-2 flex justify-between items-center">
+        html += `<div class="font-bold border-b border-amber-200 pb-2 mb-2 flex justify-between items-center">
                         <span>總計產生支出：$${Math.round(totalExpense).toLocaleString()}</span>
                         <span class="text-[10px] bg-amber-200/70 text-amber-900 px-2 py-0.5 rounded-full"><i class="fas fa-balance-scale"></i> 互抵結算</span>
                     </div>
                     <div class="space-y-2">`;
-                    
         if (transactions.length === 0) {
             html += `<div class="text-center text-sm text-gray-500 py-3">🎉 無須互相轉帳，帳目已完美平衡！</div>`;
         } else {
             transactions.forEach(t => {
-                // === 轉帳結算加入 Emoji ===
                 html += `
                     <div class="flex items-center justify-between bg-white p-3 rounded-xl border border-amber-100 shadow-sm">
                         <div class="flex flex-col">
@@ -2905,8 +3026,18 @@ function openViewModal(id) {
             });
         }
         html += `</div>`;
-        
-        expenseDetails.innerHTML = html; 
+        expenseDetails.innerHTML = html;
+        const priToggle = document.getElementById('view-private-toggle');
+        if (priToggle) {
+            priToggle.addEventListener('click', () => {
+                const box = document.getElementById('view-private-items');
+                const opening = box.classList.contains('hidden');
+                box.classList.toggle('hidden', !opening);
+                priToggle.textContent = opening
+                    ? `🔓 私下明細（${priItems.length} 筆，未收 $${Math.round(priUnsettled).toLocaleString()}）已展開 — 點此收起`
+                    : `🔒 私下明細（${priItems.length} 筆，未收 $${Math.round(priUnsettled).toLocaleString()}）預設收起 — 點開查看`;
+            });
+        }
         expenseContainer.classList.remove('hidden');
     } else {
         expenseContainer.classList.add('hidden');
@@ -3058,7 +3189,13 @@ document.getElementById('event-form').addEventListener('submit', async (e) => {
                 const item = row.querySelector('.item-name').value.trim();
                 const price = parseFloat(row.querySelector('.item-price').value) || 0;
                 const qty = parseFloat(row.querySelector('.item-qty').value) || 0;
-                if (item || price > 0) { items.push({ item: item, price: price, qty: qty }); amount += price * qty; }
+                if (item || price > 0) {
+                    const entry = { item: item, price: price, qty: qty };
+                    const storedSharers = rowStoredSharers(row);
+                    if (storedSharers) entry.sharers = storedSharers;
+                    if (row.querySelector('.item-settled') && row.querySelector('.item-settled').checked) entry.settled = true;
+                    items.push(entry); amount += price * qty;
+                }
             });
             amount = Math.round(amount * 100) / 100;
             const note = card.dataset.note || '';
