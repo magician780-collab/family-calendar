@@ -1290,7 +1290,58 @@
         ]
       }
     ],
-    "isWide": false
+    "isWide": false,
+    "privateSettlements": [
+      {
+        "from": "寶兒",
+        "to": "阿城",
+        "amount": 309,
+        "paid": false,
+        "note": "大妹：雞腿排62*2=124+鐵板麵100*1=100+香檳鳥85*1=85共309"
+      },
+      {
+        "from": "凱哥",
+        "to": "阿城",
+        "amount": 100,
+        "paid": true,
+        "note": "三姐：鐵板麵100*1=100共100（已收）"
+      },
+      {
+        "from": "艾利莎",
+        "to": "寶兒",
+        "amount": 200,
+        "paid": false,
+        "note": "妹妹水餃40*5=200"
+      },
+      {
+        "from": "阿城",
+        "to": "寶兒",
+        "amount": 250,
+        "paid": false,
+        "note": "哥哥水餃50*5=250"
+      },
+      {
+        "from": "凱哥",
+        "to": "寶兒",
+        "amount": 500,
+        "paid": true,
+        "note": "三姐水餃+煎餃100*5=500(已收)"
+      },
+      {
+        "from": "寶兒",
+        "to": "凱哥",
+        "amount": 800,
+        "paid": false,
+        "note": "姐夫收：竹香園甕仔雞2420元／大妹800"
+      },
+      {
+        "from": "阿城",
+        "to": "凱哥",
+        "amount": 800,
+        "paid": false,
+        "note": "姐夫收：竹香園甕仔雞2420元／哥哥800"
+      }
+    ]
   },
   {
     "id": "WSzv4F4qlkfFSVjGKQig",
