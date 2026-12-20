@@ -1,4 +1,4 @@
-const CACHE_NAME = 'family-calendar-v7.41';
+const CACHE_NAME = 'family-calendar-v7.45';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
