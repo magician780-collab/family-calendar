@@ -148,6 +148,7 @@ function normalizeEvent(data) {
         isChecklist: data.isChecklist || false, checklist: JSON.parse(JSON.stringify(data.checklist || [])),
         isPoll: data.isPoll || false, pollOptions: (data.pollOptions || []).map(o => ({ title: o.title, voters: [...(o.voters || [])] })),
         isExpense: data.isExpense || false, payers: JSON.parse(JSON.stringify(data.payers || [])), sharers: JSON.parse(JSON.stringify(data.sharers || [])),
+        extraShares: JSON.parse(JSON.stringify(data.extraShares || [])),
         isWide: data.isWide || false
     };
 }
@@ -502,11 +503,11 @@ function openManualModal() {
     modal.className = 'fixed inset-0 bg-warm-900/60 backdrop-blur-sm z-[200] flex items-center justify-center p-4 animate-fade-in modal-backdrop';
     
     const manualContent = `
-        <h2 class="text-2xl font-extrabold text-warm-800 mb-4 border-b pb-2"><i class="fas fa-book-reader text-warm-500"></i> 溫馨家族行事曆 - v7.41 說明書</h2>
+        <h2 class="text-2xl font-extrabold text-warm-800 mb-4 border-b pb-2"><i class="fas fa-book-reader text-warm-500"></i> 溫馨家族行事曆 - v7.43 說明書</h2>
         
         <div class="space-y-6 text-sm text-gray-700 leading-relaxed">
             <section class="bg-gradient-to-r from-warm-50 to-rose-50 p-4 rounded-xl border border-warm-200 shadow-sm">
-                <h3 class="font-bold text-lg text-rose-700 mb-2 flex items-center gap-2"><i class="fas fa-star text-amber-500"></i> 近期升級亮點（v7.13–v7.41）</h3>
+                <h3 class="font-bold text-lg text-rose-700 mb-2 flex items-center gap-2"><i class="fas fa-star text-amber-500"></i> 近期升級亮點（v7.13–v7.43）</h3>
                 <ul class="list-disc pl-5 space-y-1 text-rose-900">
                     <li><b>👥 家族成員管理：</b>側邊欄就有「家族成員」按鈕，點了直接開。成員可以改名字、換頭像、刪除前會先顯示他參與了哪些行程；只換頭像不用輸密碼，改名字才要。</li>
                     <li><b>😊 頭像點一點就換：</b>新增或編輯成員時，頭像欄位下方有一排 Emoji（人物、動物、應景圖案）點一下就選用，也可以直接打自己喜歡的 Emoji。</li>
@@ -534,6 +535,7 @@ function openManualModal() {
                     <li><b>❌ 詳情頁關閉按鈕：</b>行程詳情右上角的 ✕ 改成白色實心圓底＋深色 ✕、加大到 44×44px，在黃色、紅色等彩色標題列上都看得清楚、手指點得到。</li>
                     <li><b>🧾 代墊備註再補一種寫法：</b>以前備註用空格寫的「粉腸270 豬心150 腰子200」這種品項＋數字連寫，現在也能自動拆成品項列；拆完加總不等於原金額的還是整筆顯示，數字不會跑掉。</li>
                     <li><b>📻 電台刪除修正：</b>內建第 5 台「微微笑廣播網」旁邊不再出現垃圾桶，只有自己加的自訂電台才能刪除；自訂電台存檔範圍也一併修正，不會再把內建電台重複存一份。</li>
+                    <li><b>🔒 備註自動認私下結算：</b>詳細備註照舊打字，寫「哥哥收：」這類段落，系統會自動認出誰給誰多少、已收沒，整理成私下結算小表預設收起、點開才看；未收的併入完整版結算一起算，天幕營位等公開行照常顯示。稱呼對照：哥哥＝阿城、大妹＝寶兒、三姐／姐夫＝凱哥、妹妹＝艾利莎。</li>
                     <li><b>⚡ 儲存立刻關閉：</b>新增、編輯或刪除行程時，按儲存馬上關掉視窗，資料在背景同步到 GitHub，右上角顯示「同步中…」→「已同步」；萬一同步失敗會跳出提醒，不會靜悄悄不見。</li>
                 </ul>
             </section>
@@ -1598,6 +1600,136 @@ function fmtExpenseTWD(n) { return '$' + Math.round(n).toLocaleString('en-US'); 
 function isSampleEvent(evt) {
     return typeof (evt && evt.title) === 'string' && evt.title.trim().startsWith('範例');
 }
+
+// ===== v7.43：詳細備註自動認私下結算 =====
+// 備註照舊一個欄位打字；「X收：」段落內以人名開頭的行認成私下結算（誰給收款人、金額、已收），
+// 其餘文字（天幕營位等公開行、認不出的行）原樣留在公開備註，不消失、不亂算。
+const PRIVATE_NAME_ALIASES = { '哥哥': '阿城', '大妹': '寶兒', '三姐': '凱哥', '姐夫': '凱哥', '妹妹': '艾利莎' };
+const PRIVATE_KNOWN_NAMES = ['阿城', '寶兒', '艾利莎', '凱哥', '阿穎', '小芳', '勝傑', '米老鼠'];
+function resolvePrivateName(raw) {
+    const name = String(raw || '').trim();
+    if (!name) return null;
+    if (PRIVATE_NAME_ALIASES[name]) return PRIVATE_NAME_ALIASES[name];
+    if (PRIVATE_KNOWN_NAMES.includes(name)) return name;
+    try {
+        if (typeof familyMembers !== 'undefined' && Array.isArray(familyMembers) && familyMembers.some(m => m.name === name)) return name;
+    } catch (e) {}
+    return null;
+}
+function privateNameAtLineStart(line) {
+    const candidates = [...Object.keys(PRIVATE_NAME_ALIASES), ...PRIVATE_KNOWN_NAMES];
+    try {
+        if (typeof familyMembers !== 'undefined' && Array.isArray(familyMembers)) {
+            familyMembers.forEach(m => { if (m.name && !candidates.includes(m.name)) candidates.push(m.name); });
+        }
+    } catch (e) {}
+    candidates.sort((a, b) => b.length - a.length);
+    const trimmed = String(line || '').trim();
+    for (const cand of candidates) {
+        if (trimmed.startsWith(cand)) return { raw: cand, name: resolvePrivateName(cand), rest: trimmed.slice(cand.length) };
+    }
+    return null;
+}
+function parsePrivateAmount(line) {
+    const s = String(line || '').replace(/,/g, '');
+    let m = s.match(/共\s*(\d+(?:\.\d+)?)/);
+    if (m) return parseFloat(m[1]);
+    const eq = [...s.matchAll(/=\s*(\d+(?:\.\d+)?)/g)];
+    if (eq.length) return parseFloat(eq[eq.length - 1][1]);
+    m = s.match(/(\d+(?:\.\d+)?)\s*(?:元)?\s*(?:[（(][^）)]*[）)])?\s*$/);
+    if (m) return parseFloat(m[1]);
+    return null;
+}
+function parsePrivateSettlements(desc) {
+    const publicLines = [];
+    const entries = [];
+    const sections = [];
+    let receiver = null;
+    let receiverRaw = '';
+    String(desc || '').split(/\r?\n/).forEach(rawLine => {
+        const line = rawLine.trim();
+        const head = line.match(/^(.+?)收\s*[：:]\s*(.*)$/);
+        if (head && resolvePrivateName(head[1])) {
+            receiverRaw = head[1].trim();
+            receiver = resolvePrivateName(head[1]);
+            sections.push({ receiverRaw, receiver, title: (head[2] || '').trim() });
+            return;
+        }
+        if (!line) { receiver = null; receiverRaw = ''; publicLines.push(''); return; }
+        if (receiver) {
+            const payer = privateNameAtLineStart(line);
+            const amount = payer ? parsePrivateAmount(line) : null;
+            if (payer && payer.name && amount > 0 && payer.name !== receiver) {
+                entries.push({
+                    from: payer.name, fromRaw: payer.raw,
+                    to: receiver, toRaw: receiverRaw,
+                    amount: amount, paid: /已收/.test(line), raw: line
+                });
+                return;
+            }
+        }
+        publicLines.push(rawLine);
+    });
+    const publicText = publicLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    return { publicText, entries, sections };
+}
+// 公開版結算：原算法（payers 代墊、sharers 依權重分攤），不含私下與 extraShares
+function computePublicBalances(evt) {
+    const balances = {};
+    let totalExpense = 0;
+    if (!evt || !evt.isExpense || !Array.isArray(evt.payers)) return { balances, totalExpense };
+    evt.payers.forEach(p => {
+        const amt = parseFloat(p.amount) || 0;
+        balances[p.name] = (balances[p.name] || 0) + amt;
+        totalExpense += amt;
+    });
+    const totalWeight = (evt.sharers || []).reduce((sum, s) => sum + (parseFloat(s.weight) || 1), 0) || 1;
+    const perWeightAmount = totalExpense / totalWeight;
+    (evt.sharers || []).forEach(s => {
+        balances[s.name] = (balances[s.name] || 0) - perWeightAmount * (parseFloat(s.weight) || 1);
+    });
+    return { balances, totalExpense };
+}
+function balancesToTransactions(balances) {
+    const debtors = [], creditors = [];
+    for (const name in balances) {
+        const b = Math.round(balances[name]);
+        if (b < -1) debtors.push({ name, amount: -b });
+        else if (b > 1) creditors.push({ name, amount: b });
+    }
+    const transactions = [];
+    let d = 0, c = 0;
+    while (d < debtors.length && c < creditors.length) {
+        const settleAmount = Math.min(debtors[d].amount, creditors[c].amount);
+        if (settleAmount > 0) transactions.push({ from: debtors[d].name, to: creditors[c].name, amount: settleAmount });
+        debtors[d].amount -= settleAmount;
+        creditors[c].amount -= settleAmount;
+        if (debtors[d].amount === 0) d++;
+        if (creditors[c].amount === 0) c++;
+    }
+    return transactions;
+}
+// 完整版結算：公開版 + extraShares 正式分攤（專屬分攤名單，不動 sharers）+ 私下未收（已收不計）
+function computeFullBalances(evt, privateEntries) {
+    const { balances } = computePublicBalances(evt);
+    (evt.extraShares || []).forEach(es => {
+        const amt = parseFloat(es.amount) || 0;
+        const names = (es.sharers || []).filter(Boolean);
+        if (!amt || !es.payer || !names.length) return;
+        balances[es.payer] = (balances[es.payer] || 0) + amt;
+        names.forEach(n => { balances[n] = (balances[n] || 0) - amt / names.length; });
+    });
+    (privateEntries || []).forEach(en => {
+        if (en.paid) return;
+        balances[en.from] = (balances[en.from] || 0) - en.amount;
+        balances[en.to] = (balances[en.to] || 0) + en.amount;
+    });
+    return balances;
+}
+function escapeHtmlText(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
 function renderExpenseStats() {
     const yearSel = document.getElementById('expense-year-select');
     const summaryEl = document.getElementById('expense-summary');
@@ -2429,6 +2561,61 @@ function buildHourlyStrip(wData, dateStr) {
     if (!blocks.length) return '';
     return '<div class="w-full mt-2"><div class="text-[11px] font-bold text-gray-500 mb-1 text-left px-1">⏰ 逐小時預報（' + dateStr + '）</div><div class="flex gap-1.5 overflow-x-auto pb-1 px-1">' + blocks.join('') + '</div></div>';
 }
+// v7.43：私下結算收起區（私下小表 + extraShares 正式分攤 + 完整版結算），預設收起點開才看
+function renderPrivateSettlementBox(evt, parsedDesc) {
+    const box = document.getElementById('view-private-container');
+    if (!box) return;
+    const entries = parsedDesc.entries || [];
+    const extraShares = (evt.extraShares || []).filter(es => (parseFloat(es.amount) || 0) > 0 && es.payer && (es.sharers || []).length);
+    if (!entries.length && !extraShares.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+    const unpaidTotal = entries.filter(en => !en.paid).reduce((s, en) => s + en.amount, 0);
+    let rows = '';
+    entries.forEach(en => {
+        rows += `<div class="flex items-center justify-between gap-2 bg-white p-2.5 rounded-xl border border-violet-100 shadow-sm ${en.paid ? 'opacity-55' : ''}">
+            <div class="min-w-0">
+                <div class="font-bold text-sm text-gray-800">${getMemberEmoji(en.from)} ${escapeHtmlText(en.from)} <span class="text-gray-400 font-normal">→</span> ${getMemberEmoji(en.to)} ${escapeHtmlText(en.to)}${en.paid ? ' <span class="text-[10px] bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded-full font-extrabold">已收</span>' : ''}</div>
+                <div class="text-[11px] text-gray-500 truncate">${escapeHtmlText(en.raw)}</div>
+            </div>
+            <div class="font-extrabold text-violet-600 text-base shrink-0">$${Math.round(en.amount).toLocaleString('en-US')}</div>
+        </div>`;
+    });
+    let extraHtml = '';
+    if (extraShares.length) {
+        extraHtml = `<div class="text-[11px] font-bold text-violet-800 mt-3 mb-1">🧾 正式分攤（併入完整版結算）</div>` + extraShares.map(es => {
+            const amt = parseFloat(es.amount) || 0;
+            const names = es.sharers || [];
+            return `<div class="bg-white p-2.5 rounded-xl border border-violet-100 shadow-sm text-xs text-gray-700">
+                <div class="flex justify-between"><span><strong>${escapeHtmlText(es.title || '分攤')}</strong> $${Math.round(amt).toLocaleString('en-US')}（${getMemberEmoji(es.payer)} ${escapeHtmlText(es.payer)} 先付）</span><span class="font-bold text-violet-600">每人 $${Math.round(amt / names.length).toLocaleString('en-US')}</span></div>
+                <div class="text-[11px] text-gray-500 mt-0.5">${names.map(n => escapeHtmlText(n)).join('、')} 共 ${names.length} 人分攤</div>
+            </div>`;
+        }).join('');
+    }
+    const fullTx = balancesToTransactions(computeFullBalances(evt, entries));
+    let fullHtml = `<div class="text-[11px] font-bold text-violet-800 mt-3 mb-1">⚖️ 完整版結算（公開代墊＋正式分攤＋私下未收，已收不計）</div>`;
+    if (!fullTx.length) {
+        fullHtml += `<div class="text-center text-sm text-gray-500 py-2">🎉 無須互相轉帳，帳目已平衡！</div>`;
+    } else {
+        fullHtml += fullTx.map(t => `<div class="flex items-center justify-between bg-white p-2.5 rounded-xl border border-violet-100 shadow-sm">
+            <div class="flex flex-col"><span class="font-bold text-sm text-gray-800">${getMemberEmoji(t.from)} ${escapeHtmlText(t.from)}</span>
+            <span class="text-xs text-gray-500 mt-0.5">應轉給 <strong class="text-gray-700">${getMemberEmoji(t.to)} ${escapeHtmlText(t.to)}</strong></span></div>
+            <div class="font-extrabold text-violet-600 text-base">$${t.amount.toLocaleString('en-US')}</div></div>`).join('');
+    }
+    box.innerHTML = `
+        <button type="button" id="view-private-toggle" class="w-full flex items-center justify-between font-bold text-xs text-violet-800">
+            <span><i class="fas fa-lock"></i> 私下結算${entries.length ? `（${entries.length} 筆，未收 $${Math.round(unpaidTotal).toLocaleString('en-US')}）` : ''}</span>
+            <span id="view-private-toggle-label" class="text-[10px] bg-violet-200/70 text-violet-900 px-2 py-0.5 rounded-full">點開查看</span>
+        </button>
+        <div id="view-private-body" class="hidden space-y-1.5 mt-2">${rows}${extraHtml}${fullHtml}</div>`;
+    box.classList.remove('hidden');
+    const toggle = document.getElementById('view-private-toggle');
+    if (toggle) toggle.addEventListener('click', () => {
+        const body = document.getElementById('view-private-body');
+        const label = document.getElementById('view-private-toggle-label');
+        const opening = body.classList.contains('hidden');
+        body.classList.toggle('hidden', !opening);
+        if (label) label.textContent = opening ? '收起' : '點開查看';
+    });
+}
 function openViewModal(id) {
     const evt = events.find(e => e.id === id);
     if (!evt) return;
@@ -2455,9 +2642,11 @@ function openViewModal(id) {
     // === 加入發起人的 Emoji ===
     document.getElementById('view-author').innerHTML = `建立者：${getMemberEmoji(evt.author)} ${evt.author}`;
 
-    // v7.30：詳細備註顯示（有備註才顯示，innerText 避免注入）
+    // v7.43：詳細備註自動認私下結算——公開備註只顯示非私下段，私下結算整理成小表預設收起
+    const parsedDesc = parsePrivateSettlements(evt.desc || '');
     const dBox = document.getElementById('view-desc-container');
-    if (evt.desc && evt.desc.trim()) { dBox.classList.remove('hidden'); document.getElementById('view-desc').innerText = evt.desc; } else { dBox.classList.add('hidden'); }
+    if (parsedDesc.publicText) { dBox.classList.remove('hidden'); document.getElementById('view-desc').innerText = parsedDesc.publicText; } else { dBox.classList.add('hidden'); }
+    renderPrivateSettlementBox(evt, parsedDesc);
 
     const pBox = document.getElementById('view-photo-container');
     if (evt.photoUrl) { pBox.classList.remove('hidden'); document.getElementById('view-photo').src = getDirectImageUrl(evt.photoUrl); } else pBox.classList.add('hidden');
@@ -2813,48 +3002,10 @@ function openViewModal(id) {
     const expenseContainer = document.getElementById('view-expense-container');
     const expenseDetails = document.getElementById('view-expense-details');
     if (evt.isExpense && evt.payers && evt.payers.length > 0) {
-        let balances = {};
-        let totalExpense = 0;
-
-        evt.payers.forEach(p => {
-            let amt = parseFloat(p.amount) || 0;
-            balances[p.name] = (balances[p.name] || 0) + amt;
-            totalExpense += amt;
-        });
-
-        let totalWeight = (evt.sharers || []).reduce((sum, s) => sum + (parseFloat(s.weight) || 1), 0) || 1;
-        let perWeightAmount = totalExpense / totalWeight;
-
-        (evt.sharers || []).forEach(s => {
-            let shareAmt = perWeightAmount * (parseFloat(s.weight) || 1);
-            balances[s.name] = (balances[s.name] || 0) - shareAmt;
-        });
-
-        let debtors = [];
-        let creditors = [];
-        for (let name in balances) {
-            let b = Math.round(balances[name]);
-            if (b < -1) debtors.push({ name, amount: -b });
-            else if (b > 1) creditors.push({ name, amount: b });
-        }
-
-        let transactions = [];
-        let d = 0, c = 0;
-        while (d < debtors.length && c < creditors.length) {
-            let debtor = debtors[d];
-            let creditor = creditors[c];
-            let settleAmount = Math.min(debtor.amount, creditor.amount);
-
-            if (settleAmount > 0) {
-                transactions.push({ from: debtor.name, to: creditor.name, amount: settleAmount });
-            }
-
-            debtor.amount -= settleAmount;
-            creditor.amount -= settleAmount;
-
-            if (debtor.amount === 0) d++;
-            if (creditor.amount === 0) c++;
-        }
+        // v7.43：公開版結算維持原算法（不含私下結算與 extraShares，完整版在私下收起區）
+        const publicResult = computePublicBalances(evt);
+        let totalExpense = publicResult.totalExpense;
+        let transactions = balancesToTransactions(publicResult.balances);
 
         let detailsHtml = `<div class="mb-3 space-y-1.5 bg-white/60 p-2.5 rounded-xl border border-amber-200/60 shadow-sm">
                             <div class="text-[11px] font-bold text-amber-800 mb-1 flex items-center gap-1"><i class="fas fa-clipboard-list"></i> 代墊明細紀錄：</div>`;
