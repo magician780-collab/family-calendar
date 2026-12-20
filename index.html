@@ -122,7 +122,7 @@
                 </div>
                 <textarea id="family-sticky-note" placeholder="隨手記下家庭瑣事..." class="w-full flex-1 bg-transparent border-none resize-none outline-none text-base text-amber-900 placeholder-amber-700/40 hide-scrollbar"></textarea>
             </div>
-            <div class="absolute top-5 right-5 text-xs text-gray-300 font-bold select-none">v7.42</div>
+            <div class="absolute top-5 right-5 text-xs text-gray-300 font-bold select-none">v7.41</div>
         </div>
 
         <div class="p-5 border-t border-warm-100 bg-white space-y-2 shrink-0 hidden md:block">
@@ -286,23 +286,8 @@
                     </select>
                 </div>
                 <div>
-                    <label class="block text-sm font-bold text-gray-700 mb-1">公開備註（詳細備註）</label>
+                    <label class="block text-sm font-bold text-gray-700 mb-1">詳細備註</label>
                     <textarea id="event-desc" rows="6" placeholder="注意事項...（可換行分項寫）" class="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-base leading-relaxed"></textarea>
-                </div>
-
-                <div class="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 space-y-3">
-                    <div>
-                        <label class="block text-sm font-bold text-slate-700 mb-1">🔒 私下結算備註</label>
-                        <div class="text-[11px] text-slate-500 mb-1">誰給誰錢寫這裡；活動詳情預設收起，點開才看得到。</div>
-                        <textarea id="event-private-note" rows="6" placeholder="私下收錢、還錢紀錄...（可換行分項寫）" class="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-base leading-relaxed"></textarea>
-                    </div>
-                    <div>
-                        <label class="block text-xs font-bold text-slate-600 mb-1">私下結算列（誰給誰、金額；未勾「已收」的會併入完整版結算一起抵）</label>
-                        <div id="private-settlements-container" class="space-y-2"></div>
-                        <button type="button" id="btn-add-private-settlement" class="mt-2 px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-xl font-bold text-xs flex items-center gap-1">
-                            <i class="fas fa-plus"></i> 新增私下結算列
-                        </button>
-                    </div>
                 </div>
 
                 <div class="bg-emerald-50/60 p-3.5 rounded-2xl border border-emerald-100 space-y-3">
@@ -566,18 +551,6 @@
                     <div class="font-bold text-xs text-amber-800 mb-1"><i class="fas fa-sticky-note"></i> 詳細備註</div>
                     <p id="view-desc" class="text-sm text-gray-700 whitespace-pre-line"></p>
                 </div>
-
-                <div id="view-private-container" class="hidden bg-slate-50 border border-slate-300 rounded-xl p-3">
-                    <button type="button" id="btn-toggle-private" class="w-full flex items-center justify-between font-bold text-xs text-slate-700">
-                        <span><i class="fas fa-lock"></i> 私下結算備註</span>
-                        <span id="view-private-toggle-label">點開查看 ▾</span>
-                    </button>
-                    <div id="view-private-body" class="hidden mt-2 space-y-2">
-                        <p id="view-private-note" class="text-sm text-gray-700 whitespace-pre-line"></p>
-                        <div id="view-private-settlements" class="text-xs space-y-1"></div>
-                        <div id="view-private-full-settlement" class="text-xs space-y-1.5"></div>
-                    </div>
-                </div>
                 <div id="view-conflict-box" class="hidden"></div>
 
                 <div id="view-checklist-container" class="bg-emerald-50 p-3.5 rounded-2xl border border-emerald-200 space-y-2.5 hidden">
@@ -609,11 +582,6 @@
                     <div id="view-expense-details" class="text-xs space-y-1.5"></div>
                 </div>
 
-
-                <div class="flex gap-2">
-                    <button type="button" id="btn-export-event-text" class="flex-1 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-xl font-bold text-xs">📋 複製備註＋分攤明細</button>
-                    <button type="button" id="btn-restore-note" class="hidden flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs">↩️ 還原上一版備註</button>
-                </div>
                 <div class="pt-4 flex gap-2">
                     <button id="btn-edit-from-view" class="flex-1 py-2 bg-warm-100 text-warm-700 rounded-xl font-bold text-sm">編輯</button>
                 </div>
@@ -708,6 +676,6 @@
             window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(e => console.log(e)); });
         }
     </script>
-    <script type="module" src="./app.js?v=7.42"></script>
+    <script type="module" src="./app.js?v=7.41"></script>
 </body>
 </html>
