@@ -149,6 +149,7 @@ function normalizeEvent(data) {
         isPoll: data.isPoll || false, pollOptions: (data.pollOptions || []).map(o => ({ title: o.title, voters: [...(o.voters || [])] })),
         isExpense: data.isExpense || false, payers: JSON.parse(JSON.stringify(data.payers || [])), sharers: JSON.parse(JSON.stringify(data.sharers || [])),
         extraShares: JSON.parse(JSON.stringify(data.extraShares || [])),
+        privateSettlements: Array.isArray(data.privateSettlements) ? JSON.parse(JSON.stringify(data.privateSettlements)) : undefined,
         isWide: data.isWide || false
     };
 }
@@ -535,7 +536,7 @@ function openManualModal() {
                     <li><b>❌ 詳情頁關閉按鈕：</b>行程詳情右上角的 ✕ 改成白色實心圓底＋深色 ✕、加大到 44×44px，在黃色、紅色等彩色標題列上都看得清楚、手指點得到。</li>
                     <li><b>🧾 代墊備註再補一種寫法：</b>以前備註用空格寫的「粉腸270 豬心150 腰子200」這種品項＋數字連寫，現在也能自動拆成品項列；拆完加總不等於原金額的還是整筆顯示，數字不會跑掉。</li>
                     <li><b>📻 電台刪除修正：</b>內建第 5 台「微微笑廣播網」旁邊不再出現垃圾桶，只有自己加的自訂電台才能刪除；自訂電台存檔範圍也一併修正，不會再把內建電台重複存一份。</li>
-                    <li><b>🔒 備註自動認私下結算：</b>詳細備註照舊打字，寫「哥哥收：」這類段落，系統會自動認出誰給誰多少、已收沒，整理成私下結算小表預設收起、點開才看；未收的併入完整版結算一起算，天幕營位等公開行照常顯示。稱呼對照：哥哥＝阿城、大妹＝寶兒、三姐／姐夫＝凱哥、妹妹＝艾利莎。</li>
+                    <li><b>🔒 私下結算填表：</b>編輯活動多了一個「私下結算」區，跟分攤一樣一列一筆填：付款人、收款人、金額、已收勾選、備註；正式分攤（天幕、營位這種專屬名單）也一樣填表。詳情預設收起、點開才看，未收的併入完整版結算。舊備註寫「哥哥收：」段落的活動，編輯時會自動帶成填表列，備註原文保留。</li>
                     <li><b>⚡ 儲存立刻關閉：</b>新增、編輯或刪除行程時，按儲存馬上關掉視窗，資料在背景同步到 GitHub，右上角顯示「同步中…」→「已同步」；萬一同步失敗會跳出提醒，不會靜悄悄不見。</li>
                 </ul>
             </section>
@@ -916,6 +917,14 @@ async function syncMemberRename(oldName, newName) {
             patch.sharers = stored.sharers.map(ss => ss.name === oldName ? { ...ss, name: newName } : ss);
             changed = true;
         }
+        if (stored.privateSettlements && stored.privateSettlements.some(en => en.from === oldName || en.to === oldName)) {
+            patch.privateSettlements = stored.privateSettlements.map(en => ({ ...en, from: en.from === oldName ? newName : en.from, to: en.to === oldName ? newName : en.to }));
+            changed = true;
+        }
+        if (stored.extraShares && stored.extraShares.some(es => es.payer === oldName || (es.sharers || []).includes(oldName))) {
+            patch.extraShares = stored.extraShares.map(es => ({ ...es, payer: es.payer === oldName ? newName : es.payer, sharers: (es.sharers || []).map(n => n === oldName ? newName : n) }));
+            changed = true;
+        }
         if (stored.pollOptions && stored.pollOptions.some(o => (o.voters || []).includes(oldName))) {
             patch.pollOptions = stored.pollOptions.map(o => ({ title: o.title, voters: (o.voters || []).map(v => v === oldName ? newName : v) }));
             changed = true;
@@ -933,6 +942,8 @@ function countMemberUsage(name) {
         (evt.checklist || []).forEach(it => { if (it.assignee === name) checklist++; });
         (evt.payers || []).forEach(pp => { if (pp.name === name) expense++; });
         (evt.sharers || []).forEach(ss => { if (ss.name === name) expense++; });
+        (evt.privateSettlements || []).forEach(en => { if (en.from === name || en.to === name) expense++; });
+        (evt.extraShares || []).forEach(es => { if (es.payer === name || (es.sharers || []).includes(name)) expense++; });
         (evt.pollOptions || []).forEach(o => { (o.voters || []).forEach(v => { if (v === name) poll++; }); });
     });
     return { author, checklist, expense, poll };
@@ -1673,6 +1684,16 @@ function parsePrivateSettlements(desc) {
     const publicText = publicLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
     return { publicText, entries, sections };
 }
+// v7.44：私下結算資料來源——優先讀填表列 privateSettlements；
+// 該欄位不存在（舊資料）才用備註認字；欄位存在（含空陣列＝使用者刪光）就以填表為準，不再認備註，避免雙算。
+function getPrivateEntries(evt, parsedDesc) {
+    if (evt && Array.isArray(evt.privateSettlements)) {
+        return evt.privateSettlements
+            .map(en => ({ from: en.from || '', to: en.to || '', amount: parseFloat(en.amount) || 0, paid: !!en.paid, raw: en.note || '', note: en.note || '' }))
+            .filter(en => en.from && en.to && en.from !== en.to && en.amount > 0);
+    }
+    return (parsedDesc && parsedDesc.entries) || [];
+}
 // 公開版結算：原算法（payers 代墊、sharers 依權重分攤），不含私下與 extraShares
 function computePublicBalances(evt) {
     const balances = {};
@@ -2098,6 +2119,91 @@ function addSharerRow(name = '', weight = 1) {
 }
 document.getElementById('btn-add-sharer').addEventListener('click', () => addSharerRow('', 1));
 
+// ===== v7.44：私下結算 + 正式分攤填表（跟公開分攤一樣的填表系統）=====
+const privateSettlementsContainer = document.getElementById('private-settlements-container');
+const extraSharesContainer = document.getElementById('extra-shares-container');
+function addPrivateRow(entry = {}) {
+    const row = document.createElement('div');
+    row.className = 'private-row bg-white border border-violet-200 rounded-2xl p-3 space-y-2 shadow-sm';
+    row.innerHTML = `
+        <div class="flex items-center gap-2">
+            <select class="private-from flex-1 min-w-0 px-3 py-2.5 bg-white border rounded-xl text-base outline-none cursor-pointer">${getMemberOptions(entry.from || '', '付款人...')}</select>
+            <span class="text-gray-400 shrink-0">→</span>
+            <select class="private-to flex-1 min-w-0 px-3 py-2.5 bg-white border rounded-xl text-base outline-none cursor-pointer">${getMemberOptions(entry.to || '', '收款人...')}</select>
+            <button type="button" class="private-del shrink-0 text-rose-400 p-2.5 text-base"><i class="fas fa-trash-alt"></i></button>
+        </div>
+        <div class="flex items-center gap-2">
+            <label class="flex items-center gap-1 shrink-0 text-xs font-bold text-gray-500">金額 $<input type="number" min="0" inputmode="decimal" placeholder="0" value="${entry.amount != null && entry.amount !== '' ? entry.amount : ''}" class="private-amount w-24 px-2 py-2 bg-white border rounded-lg text-base outline-none"></label>
+            <label class="flex items-center gap-1 shrink-0 text-sm font-bold text-emerald-700 cursor-pointer"><input type="checkbox" class="private-paid w-4 h-4 text-emerald-500 rounded cursor-pointer" ${entry.paid ? 'checked' : ''}>已收</label>
+            <input type="text" placeholder="備註（品項說明）" value="${escapeHtmlText(entry.note || entry.raw || '')}" class="private-note flex-1 min-w-0 px-2 py-2 bg-white border rounded-lg text-base outline-none">
+        </div>
+    `;
+    row.querySelector('.private-del').addEventListener('click', () => row.remove());
+    privateSettlementsContainer.appendChild(row);
+}
+document.getElementById('btn-add-private').addEventListener('click', () => addPrivateRow());
+function collectPrivateSettlements() {
+    const arr = [];
+    document.querySelectorAll('.private-row').forEach(row => {
+        const from = row.querySelector('.private-from').value.trim();
+        const to = row.querySelector('.private-to').value.trim();
+        const amount = parseFloat(row.querySelector('.private-amount').value) || 0;
+        const paid = row.querySelector('.private-paid').checked;
+        const note = row.querySelector('.private-note').value.trim();
+        if (from && to && from !== to && amount > 0) arr.push({ from, to, amount: Math.round(amount * 100) / 100, paid, note });
+    });
+    return arr;
+}
+function updateExtraSharePerPerson(card) {
+    const amount = parseFloat(card.querySelector('.extra-amount').value) || 0;
+    const count = card.querySelectorAll('.extra-sharer:checked').length;
+    const el = card.querySelector('.extra-per-person');
+    if (el) el.textContent = (amount > 0 && count > 0) ? `每人 $${Math.round(amount / count).toLocaleString('en-US')}（${count} 人）` : '每人 $0';
+}
+function addExtraShareRow(es = {}) {
+    const card = document.createElement('div');
+    card.className = 'extra-share-card bg-white border border-violet-200 rounded-2xl p-3 space-y-2 shadow-sm';
+    const selected = es.sharers || [];
+    const chips = familyMembers.map(m => `
+        <label class="flex items-center gap-1 px-2.5 py-1.5 bg-violet-50 border border-violet-200 rounded-full text-sm font-bold text-violet-900 cursor-pointer">
+            <input type="checkbox" class="extra-sharer w-4 h-4 text-violet-500 rounded cursor-pointer" value="${escapeHtmlText(m.name)}" ${selected.includes(m.name) ? 'checked' : ''}>${m.emoji || '👤'} ${escapeHtmlText(m.name)}
+        </label>`).join('');
+    card.innerHTML = `
+        <div class="flex items-center gap-2">
+            <input type="text" placeholder="品項（例：天幕）" value="${escapeHtmlText(es.title || '')}" class="extra-title flex-1 min-w-0 px-3 py-2.5 bg-white border rounded-xl text-base outline-none">
+            <button type="button" class="extra-del shrink-0 text-rose-400 p-2.5 text-base"><i class="fas fa-trash-alt"></i></button>
+        </div>
+        <div class="flex items-center gap-2">
+            <select class="extra-payer flex-1 min-w-0 px-3 py-2.5 bg-white border rounded-xl text-base outline-none cursor-pointer">${getMemberOptions(es.payer || '', '先付人...')}</select>
+            <label class="flex items-center gap-1 shrink-0 text-xs font-bold text-gray-500">金額 $<input type="number" min="0" inputmode="decimal" placeholder="0" value="${es.amount != null && es.amount !== '' ? es.amount : ''}" class="extra-amount w-24 px-2 py-2 bg-white border rounded-lg text-base outline-none"></label>
+        </div>
+        <div>
+            <div class="flex items-center justify-between mb-1">
+                <span class="text-xs font-bold text-gray-600">分攤人（勾選）</span>
+                <span class="extra-per-person text-sm font-extrabold text-violet-600">每人 $0</span>
+            </div>
+            <div class="flex flex-wrap gap-1.5">${chips}</div>
+        </div>
+    `;
+    card.querySelector('.extra-del').addEventListener('click', () => card.remove());
+    card.addEventListener('input', () => updateExtraSharePerPerson(card));
+    card.addEventListener('change', () => updateExtraSharePerPerson(card));
+    extraSharesContainer.appendChild(card);
+    updateExtraSharePerPerson(card);
+}
+document.getElementById('btn-add-extra-share').addEventListener('click', () => addExtraShareRow());
+function collectExtraShares() {
+    const arr = [];
+    document.querySelectorAll('.extra-share-card').forEach(card => {
+        const title = card.querySelector('.extra-title').value.trim() || '分攤';
+        const payer = card.querySelector('.extra-payer').value.trim();
+        const amount = parseFloat(card.querySelector('.extra-amount').value) || 0;
+        const sharers = Array.from(card.querySelectorAll('.extra-sharer:checked')).map(cb => cb.value);
+        if (payer && amount > 0 && sharers.length) arr.push({ title, amount: Math.round(amount * 100) / 100, payer, sharers });
+    });
+    return arr;
+}
+
 function getLocalYMD(d) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
@@ -2427,6 +2533,7 @@ function openModal(id = null) {
     checklistCheckbox.checked = false; checklistFields.classList.add('hidden'); checklistContainer.innerHTML = '';
     pollCheckbox.checked = false; pollFields.classList.add('hidden'); pollOptionsContainer.innerHTML = '';
     expenseCheckbox.checked = false; expenseFields.classList.add('hidden'); payersContainer.innerHTML = ''; sharersContainer.innerHTML = '';
+    privateSettlementsContainer.innerHTML = ''; extraSharesContainer.innerHTML = '';
 
     currentEditingId = id;
     const authorSelect = document.getElementById('event-author');
@@ -2473,6 +2580,9 @@ function openModal(id = null) {
                 (evt.payers || []).forEach(p => addPayerRow(p.name, p.amount, p.note, p.items));
                 (evt.sharers || []).forEach(s => addSharerRow(s.name, s.weight));
             }
+            // v7.44：私下結算填表回填——有填表列用填表列；舊資料沒欄位就把備註認出的帶成列，存檔即轉填表
+            getPrivateEntries(evt, parsePrivateSettlements(evt.desc || '')).forEach(en => addPrivateRow(en));
+            (evt.extraShares || []).forEach(es => addExtraShareRow(es));
         }
     } else {
         document.getElementById('modal-title').innerText = '新增活動'; document.getElementById('btn-delete').classList.add('hidden');
@@ -2561,11 +2671,11 @@ function buildHourlyStrip(wData, dateStr) {
     if (!blocks.length) return '';
     return '<div class="w-full mt-2"><div class="text-[11px] font-bold text-gray-500 mb-1 text-left px-1">⏰ 逐小時預報（' + dateStr + '）</div><div class="flex gap-1.5 overflow-x-auto pb-1 px-1">' + blocks.join('') + '</div></div>';
 }
-// v7.43：私下結算收起區（私下小表 + extraShares 正式分攤 + 完整版結算），預設收起點開才看
+// v7.44：私下結算收起區（私下小表 + extraShares 正式分攤 + 完整版結算），預設收起點開才看；資料優先填表列
 function renderPrivateSettlementBox(evt, parsedDesc) {
     const box = document.getElementById('view-private-container');
     if (!box) return;
-    const entries = parsedDesc.entries || [];
+    const entries = getPrivateEntries(evt, parsedDesc);
     const extraShares = (evt.extraShares || []).filter(es => (parseFloat(es.amount) || 0) > 0 && es.payer && (es.sharers || []).length);
     if (!entries.length && !extraShares.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
     const unpaidTotal = entries.filter(en => !en.paid).reduce((s, en) => s + en.amount, 0);
@@ -2574,7 +2684,7 @@ function renderPrivateSettlementBox(evt, parsedDesc) {
         rows += `<div class="flex items-center justify-between gap-2 bg-white p-2.5 rounded-xl border border-violet-100 shadow-sm ${en.paid ? 'opacity-55' : ''}">
             <div class="min-w-0">
                 <div class="font-bold text-sm text-gray-800">${getMemberEmoji(en.from)} ${escapeHtmlText(en.from)} <span class="text-gray-400 font-normal">→</span> ${getMemberEmoji(en.to)} ${escapeHtmlText(en.to)}${en.paid ? ' <span class="text-[10px] bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded-full font-extrabold">已收</span>' : ''}</div>
-                <div class="text-[11px] text-gray-500 truncate">${escapeHtmlText(en.raw)}</div>
+                ${en.raw ? `<div class="text-[11px] text-gray-500 truncate">${escapeHtmlText(en.raw)}</div>` : ''}
             </div>
             <div class="font-extrabold text-violet-600 text-base shrink-0">$${Math.round(en.amount).toLocaleString('en-US')}</div>
         </div>`;
@@ -3247,6 +3357,7 @@ document.getElementById('event-form').addEventListener('submit', async (e) => {
         isChecklist: checklistCheckbox.checked && checklistArr.length > 0, checklist: checklistArr,
         isPoll: pollCheckbox.checked && pollOpts.length > 0, pollOptions: pollOpts,
         isExpense: expenseCheckbox.checked && payersArr.length > 0, payers: payersArr, sharers: sharersArr,
+        privateSettlements: collectPrivateSettlements(), extraShares: collectExtraShares(),
         isWide: isWideChecked
     };
 
