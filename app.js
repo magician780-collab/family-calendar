@@ -143,10 +143,7 @@ function normalizeEvent(data) {
         author: data.author || '家族成員', color: data.color || 'bg-rose-400',
         photoUrl: data.photoUrl || null, videoUrl: data.videoUrl || null, fileUrl: data.fileUrl || null,
         location: data.location || '', mapUrl: data.mapUrl || '',
-        desc: data.desc || '', privateNote: data.privateNote || '',
-        privateSettlements: JSON.parse(JSON.stringify(data.privateSettlements || [])),
-        noteHistory: JSON.parse(JSON.stringify(data.noteHistory || [])),
-        weatherLoc: data.weatherLoc || '',
+        desc: data.desc || '', weatherLoc: data.weatherLoc || '',
         startTime: data.startTime || '', endTime: data.endTime || '',
         isChecklist: data.isChecklist || false, checklist: JSON.parse(JSON.stringify(data.checklist || [])),
         isPoll: data.isPoll || false, pollOptions: (data.pollOptions || []).map(o => ({ title: o.title, voters: [...(o.voters || [])] })),
@@ -2281,129 +2278,6 @@ function checkDateConflict() {
     box.classList.remove('hidden');
     box.innerHTML = timeWarn + '<div class="font-bold mb-1">⚠️ 這段時間已有 ' + clash.length + ' 個行程：</div>' + clash.map(ev => '<div class="truncate">• ' + ev.startDate + ((ev.endDate && ev.endDate !== ev.startDate) ? '～' + ev.endDate : '') + ' ' + (ev.icon || '') + ev.title + '</div>').join('');
 }
-
-// ===== 私下結算備註（公開/私下拆分、完整版結算、備註版本備份）=====
-function escHtml(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-// 公開代墊分攤的淨額（正=應收、負=應付）；與原本詳情結算同一算法
-function computePublicBalances(evt) {
-    const balances = {}; let totalExpense = 0;
-    (evt.payers || []).forEach(p => { const amt = parseFloat(p.amount) || 0; balances[p.name] = (balances[p.name] || 0) + amt; totalExpense += amt; });
-    const totalWeight = (evt.sharers || []).reduce((sum, s) => sum + (parseFloat(s.weight) || 1), 0) || 1;
-    const perWeightAmount = totalExpense / totalWeight;
-    (evt.sharers || []).forEach(s => { balances[s.name] = (balances[s.name] || 0) - perWeightAmount * (parseFloat(s.weight) || 1); });
-    return { balances, totalExpense };
-}
-// 完整版：公開淨額再併入未收的私下結算列（from 欠 to：from 淨額減、to 淨額加）；已收的不再計
-function computeFullBalances(evt) {
-    const { balances, totalExpense } = computePublicBalances(evt);
-    let privateTotal = 0;
-    (evt.privateSettlements || []).forEach(r => {
-        const amt = parseFloat(r.amount) || 0;
-        if (!r.from || !r.to || amt <= 0 || r.paid) return;
-        balances[r.from] = (balances[r.from] || 0) - amt;
-        balances[r.to] = (balances[r.to] || 0) + amt;
-        privateTotal += amt;
-    });
-    return { balances, totalExpense, privateTotal };
-}
-function settleTransactions(balances) {
-    const debtors = [], creditors = [];
-    for (const name in balances) {
-        const b = Math.round(balances[name]);
-        if (b < -1) debtors.push({ name, amount: -b });
-        else if (b > 1) creditors.push({ name, amount: b });
-    }
-    const transactions = []; let d = 0, c = 0;
-    while (d < debtors.length && c < creditors.length) {
-        const amt = Math.min(debtors[d].amount, creditors[c].amount);
-        if (amt > 0) transactions.push({ from: debtors[d].name, to: creditors[c].name, amount: amt });
-        debtors[d].amount -= amt; creditors[c].amount -= amt;
-        if (debtors[d].amount === 0) d++;
-        if (creditors[c].amount === 0) c++;
-    }
-    return transactions;
-}
-function addPrivateSettlementRow(from = '', to = '', amount = '', paid = false) {
-    const container = document.getElementById('private-settlements-container');
-    if (!container) return;
-    const row = document.createElement('div');
-    row.className = 'flex items-center gap-1.5 private-settlement-row';
-    row.innerHTML = `
-        <input type="text" placeholder="誰給" value="${escHtml(from)}" class="ps-from flex-1 min-w-0 px-2 py-1.5 bg-white border rounded-xl text-xs outline-none">
-        <span class="text-xs text-slate-400">→</span>
-        <input type="text" placeholder="給誰" value="${escHtml(to)}" class="ps-to flex-1 min-w-0 px-2 py-1.5 bg-white border rounded-xl text-xs outline-none">
-        <input type="number" min="0" step="1" placeholder="金額" value="${amount === '' ? '' : escHtml(amount)}" class="ps-amount w-20 px-2 py-1.5 bg-white border rounded-xl text-xs outline-none">
-        <label class="flex items-center gap-0.5 text-[11px] font-bold text-slate-600 shrink-0"><input type="checkbox" class="ps-paid" ${paid ? 'checked' : ''}>已收</label>
-        <button type="button" class="text-rose-400 p-1 shrink-0"><i class="fas fa-trash-alt"></i></button>`;
-    row.querySelector('button').addEventListener('click', () => row.remove());
-    container.appendChild(row);
-}
-document.getElementById('btn-add-private-settlement').addEventListener('click', () => addPrivateSettlementRow());
-function collectPrivateSettlements() {
-    const arr = [];
-    document.querySelectorAll('.private-settlement-row').forEach(row => {
-        const from = row.querySelector('.ps-from').value.trim();
-        const to = row.querySelector('.ps-to').value.trim();
-        const amount = parseFloat(row.querySelector('.ps-amount').value) || 0;
-        const paid = row.querySelector('.ps-paid').checked;
-        if (from && to && amount > 0) arr.push({ from, to, amount, paid });
-    });
-    return arr;
-}
-// 匯出文字：公開備註＋私下備註＋私下結算列＋公開/完整結算
-function buildEventExportText(evt) {
-    const lines = [`【${evt.title}】${evt.startDate}${evt.endDate && evt.endDate !== evt.startDate ? '～' + evt.endDate : ''}`];
-    if (evt.desc) lines.push('', '— 公開備註 —', evt.desc);
-    if (evt.privateNote) lines.push('', '— 私下結算備註 —', evt.privateNote);
-    const rows = evt.privateSettlements || [];
-    if (rows.length) {
-        lines.push('', '— 私下結算列 —');
-        rows.forEach(r => lines.push(`${r.from} → ${r.to} $${Number(r.amount).toLocaleString()}${r.paid ? '（已收）' : ''}`));
-    }
-    if (evt.isExpense && (evt.payers || []).length) {
-        const pub = computePublicBalances(evt);
-        lines.push('', `— 代墊分攤（公開版，總計 $${Math.round(pub.totalExpense).toLocaleString()}）—`);
-        (evt.payers || []).forEach(p => lines.push(`${p.name} 墊付 $${Number(p.amount).toLocaleString()}`));
-        const pubTx = settleTransactions(pub.balances);
-        lines.push(pubTx.length ? pubTx.map(t => `${t.from} 應轉給 ${t.to} $${t.amount.toLocaleString()}`).join('\n') : '無須互相轉帳');
-        if (rows.some(r => !r.paid)) {
-            const full = computeFullBalances(evt);
-            const fullTx = settleTransactions(full.balances);
-            lines.push('', '— 完整版結算（含未收私下）—');
-            lines.push(fullTx.length ? fullTx.map(t => `${t.from} 應轉給 ${t.to} $${t.amount.toLocaleString()}`).join('\n') : '無須互相轉帳');
-        }
-    }
-    return lines.join('\n');
-}
-document.getElementById('btn-toggle-private').addEventListener('click', () => {
-    const body = document.getElementById('view-private-body');
-    const label = document.getElementById('view-private-toggle-label');
-    const opening = body.classList.contains('hidden');
-    body.classList.toggle('hidden', !opening);
-    label.textContent = opening ? '收起 ▴' : '點開查看 ▾';
-});
-document.getElementById('btn-export-event-text').addEventListener('click', async () => {
-    const evt = events.find(e => e.id === currentViewingId);
-    if (!evt) return;
-    const text = buildEventExportText(evt);
-    try { await navigator.clipboard.writeText(text); alert('📋 已複製備註＋分攤明細，可貼到 LINE 或存檔。'); }
-    catch (e) { prompt('複製以下文字：', text); }
-});
-document.getElementById('btn-restore-note').addEventListener('click', () => {
-    const evt = events.find(e => e.id === currentViewingId);
-    const hist = (evt && evt.noteHistory) || [];
-    if (!hist.length) return alert('沒有上一版備註可還原。');
-    const prev = hist[hist.length - 1];
-    if (!confirm(`還原到上一版備註（${prev.at || ''}）？\n目前這版也會先存進版本紀錄，可再還原回來。`)) return;
-    const nowSnap = { at: new Date().toISOString(), desc: evt.desc || '', privateNote: evt.privateNote || '', privateSettlements: JSON.parse(JSON.stringify(evt.privateSettlements || [])) };
-    ghUpdateEvent(evt.id, {
-        desc: prev.desc || '', privateNote: prev.privateNote || '',
-        privateSettlements: JSON.parse(JSON.stringify(prev.privateSettlements || [])),
-        noteHistory: [...hist.slice(0, -1), nowSnap].slice(-20)
-    });
-    setTimeout(() => openViewModal(evt.id), 50);
-});
-
 function openModal(id = null) {
     document.getElementById('event-form').reset();
     document.getElementById('event-photo-url').value = '';
@@ -2421,8 +2295,6 @@ function openModal(id = null) {
     checklistCheckbox.checked = false; checklistFields.classList.add('hidden'); checklistContainer.innerHTML = '';
     pollCheckbox.checked = false; pollFields.classList.add('hidden'); pollOptionsContainer.innerHTML = '';
     expenseCheckbox.checked = false; expenseFields.classList.add('hidden'); payersContainer.innerHTML = ''; sharersContainer.innerHTML = '';
-    document.getElementById('event-private-note').value = '';
-    document.getElementById('private-settlements-container').innerHTML = '';
 
     currentEditingId = id;
     const authorSelect = document.getElementById('event-author');
@@ -2455,8 +2327,6 @@ function openModal(id = null) {
             if (evt.mapUrl) document.getElementById('event-map-url').value = evt.mapUrl;
             if (evt.weatherLoc) document.getElementById('event-weather-loc').value = evt.weatherLoc;
             if (evt.desc) document.getElementById('event-desc').value = evt.desc;
-            if (evt.privateNote) document.getElementById('event-private-note').value = evt.privateNote;
-            (evt.privateSettlements || []).forEach(r => addPrivateSettlementRow(r.from, r.to, r.amount, r.paid));
             
             if (evt.isChecklist && evt.checklist) {
                 checklistCheckbox.checked = true; checklistFields.classList.remove('hidden');
@@ -2588,27 +2458,6 @@ function openViewModal(id) {
     // v7.30：詳細備註顯示（有備註才顯示，innerText 避免注入）
     const dBox = document.getElementById('view-desc-container');
     if (evt.desc && evt.desc.trim()) { dBox.classList.remove('hidden'); document.getElementById('view-desc').innerText = evt.desc; } else { dBox.classList.add('hidden'); }
-
-    // 私下結算備註：預設收起，點開才展開；完整版結算（含未收私下）只在收起區內顯示
-    const privBox = document.getElementById('view-private-container');
-    const privRows = evt.privateSettlements || [];
-    if ((evt.privateNote && evt.privateNote.trim()) || privRows.length) {
-        privBox.classList.remove('hidden');
-        document.getElementById('view-private-body').classList.add('hidden');
-        document.getElementById('view-private-toggle-label').textContent = '點開查看 ▾';
-        document.getElementById('view-private-note').innerText = evt.privateNote || '';
-        document.getElementById('view-private-settlements').innerHTML = privRows.map(r =>
-            `<div class="flex justify-between bg-white/70 rounded-lg px-2 py-1 ${r.paid ? 'opacity-50 line-through' : ''}"><span>${escHtml(r.from)} → ${escHtml(r.to)}${r.paid ? '（已收）' : ''}</span><span class="font-bold">$${Number(r.amount).toLocaleString()}</span></div>`).join('');
-        const fullBox = document.getElementById('view-private-full-settlement');
-        if (privRows.some(r => !r.paid)) {
-            const fullTx = settleTransactions(computeFullBalances(evt).balances);
-            fullBox.innerHTML = '<div class="font-bold text-slate-700 pt-1">完整版結算（含未收私下，與公開分攤一起抵）：</div>' +
-                (fullTx.length ? fullTx.map(t => `<div class="flex justify-between bg-white rounded-lg px-2 py-1.5 border border-slate-200"><span>${escHtml(t.from)} 應轉給 <strong>${escHtml(t.to)}</strong></span><span class="font-extrabold text-slate-700">$${t.amount.toLocaleString()}</span></div>`).join('')
-                               : '<div class="text-center text-gray-500 py-1">🎉 無須互相轉帳</div>');
-        } else fullBox.innerHTML = '';
-    } else privBox.classList.add('hidden');
-    document.getElementById('btn-restore-note').classList.toggle('hidden', !(evt.noteHistory && evt.noteHistory.length));
-
 
     const pBox = document.getElementById('view-photo-container');
     if (evt.photoUrl) { pBox.classList.remove('hidden'); document.getElementById('view-photo').src = getDirectImageUrl(evt.photoUrl); } else pBox.classList.add('hidden');
@@ -3244,8 +3093,6 @@ document.getElementById('event-form').addEventListener('submit', async (e) => {
         location: document.getElementById('event-location').value.trim(), mapUrl: document.getElementById('event-map-url').value.trim(),
         weatherLoc: document.getElementById('event-weather-loc').value.trim(),
         desc: document.getElementById('event-desc').value.trim(),
-        privateNote: document.getElementById('event-private-note').value.trim(),
-        privateSettlements: collectPrivateSettlements(),
         isChecklist: checklistCheckbox.checked && checklistArr.length > 0, checklist: checklistArr,
         isPoll: pollCheckbox.checked && pollOpts.length > 0, pollOptions: pollOpts,
         isExpense: expenseCheckbox.checked && payersArr.length > 0, payers: payersArr, sharers: sharersArr,
@@ -3254,16 +3101,8 @@ document.getElementById('event-form').addEventListener('submit', async (e) => {
 
     // v7.41：寫檔改背景執行，記憶體已更新就立刻關視窗，不等 GitHub
     try {
-        if (currentEditingId) {
-            // 備註版本備份：存檔前把舊的公開＋私下備註存一份（最多留 20 版），可還原上一版
-            const oldEvt = events.find(ev => ev.id === currentEditingId);
-            if (oldEvt) {
-                const snap = { at: new Date().toISOString(), desc: oldEvt.desc || '', privateNote: oldEvt.privateNote || '', privateSettlements: JSON.parse(JSON.stringify(oldEvt.privateSettlements || [])) };
-                eventData.noteHistory = [...(oldEvt.noteHistory || []), snap].slice(-20);
-            }
-            ghUpdateEvent(currentEditingId, eventData);
-        }
-        else { eventData.noteHistory = []; ghAddEvent(eventData); }
+        if (currentEditingId) { ghUpdateEvent(currentEditingId, eventData); }
+        else { ghAddEvent(eventData); }
     } catch (err) { console.warn('活動儲存失敗', err); }
     closeModal();
 });
