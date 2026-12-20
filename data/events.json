@@ -1214,6 +1214,38 @@
             "qty": 7
           }
         ]
+      },
+      {
+        "name": "凱哥",
+        "amount": 1815,
+        "note": "",
+        "items": [
+          {
+            "item": "番茄",
+            "price": 600,
+            "qty": 1
+          },
+          {
+            "item": "中藥包",
+            "price": 170,
+            "qty": 2
+          },
+          {
+            "item": "菜",
+            "price": 575,
+            "qty": 1
+          },
+          {
+            "item": "高麗菜",
+            "price": 70,
+            "qty": 2
+          },
+          {
+            "item": "雞塊",
+            "price": 160,
+            "qty": 1
+          }
+        ]
       }
     ],
     "sharers": [
