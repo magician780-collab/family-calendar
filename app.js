@@ -70,7 +70,7 @@ async function ghWriteFile(key, data) {
             if (!sha) {
                 try { sha = (await ghReadFile(key)).sha; } catch (e) { sha = null; }
             }
-            const body = { message: '更新 ' + GH_FILES[key] + '（家族行事曆 v7.45）', content, branch: GH_CONFIG.branch };
+            const body = { message: '更新 ' + GH_FILES[key] + '（家族行事曆 v7.46）', content, branch: GH_CONFIG.branch };
             if (sha) body.sha = sha;
             const res = await ghApi('/repos/' + GH_CONFIG.owner + '/' + GH_CONFIG.repo + '/contents/' + GH_FILES[key], 'PUT', body);
             if (res.ok) {
@@ -502,11 +502,11 @@ function openManualModal() {
     modal.className = 'fixed inset-0 bg-warm-900/60 backdrop-blur-sm z-[200] flex items-center justify-center p-4 animate-fade-in modal-backdrop';
     
     const manualContent = `
-        <h2 class="text-2xl font-extrabold text-warm-800 mb-4 border-b pb-2"><i class="fas fa-book-reader text-warm-500"></i> 溫馨家族行事曆 - v7.45 說明書</h2>
+        <h2 class="text-2xl font-extrabold text-warm-800 mb-4 border-b pb-2"><i class="fas fa-book-reader text-warm-500"></i> 溫馨家族行事曆 - v7.46 說明書</h2>
         
         <div class="space-y-6 text-sm text-gray-700 leading-relaxed">
             <section class="bg-gradient-to-r from-warm-50 to-rose-50 p-4 rounded-xl border border-warm-200 shadow-sm">
-                <h3 class="font-bold text-lg text-rose-700 mb-2 flex items-center gap-2"><i class="fas fa-star text-amber-500"></i> 近期升級亮點（v7.13–v7.45）</h3>
+                <h3 class="font-bold text-lg text-rose-700 mb-2 flex items-center gap-2"><i class="fas fa-star text-amber-500"></i> 近期升級亮點（v7.13–v7.46）</h3>
                 <ul class="list-disc pl-5 space-y-1 text-rose-900">
                     <li><b>👥 家族成員管理：</b>側邊欄就有「家族成員」按鈕，點了直接開。成員可以改名字、換頭像、刪除前會先顯示他參與了哪些行程；只換頭像不用輸密碼，改名字才要。</li>
                     <li><b>😊 頭像點一點就換：</b>新增或編輯成員時，頭像欄位下方有一排 Emoji（人物、動物、應景圖案）點一下就選用，也可以直接打自己喜歡的 Emoji。</li>
@@ -534,7 +534,7 @@ function openManualModal() {
                     <li><b>❌ 詳情頁關閉按鈕：</b>行程詳情右上角的 ✕ 改成白色實心圓底＋深色 ✕、加大到 44×44px，在黃色、紅色等彩色標題列上都看得清楚、手指點得到。</li>
                     <li><b>🧾 代墊備註再補一種寫法：</b>以前備註用空格寫的「粉腸270 豬心150 腰子200」這種品項＋數字連寫，現在也能自動拆成品項列；拆完加總不等於原金額的還是整筆顯示，數字不會跑掉。</li>
                     <li><b>📻 電台刪除修正：</b>內建第 5 台「微微笑廣播網」旁邊不再出現垃圾桶，只有自己加的自訂電台才能刪除；自訂電台存檔範圍也一併修正，不會再把內建電台重複存一份。</li>
-                    <li><b>🔒 私下代買結算：</b>代墊品項可指定分攤人（點名字增減、按確定才套用）：全員分攤＝公開代墊，少選＝私下結算；已收的勾「已收結清」不計入結算。行程詳情公開明細常駐、私下明細預設收起點開才看，公開與私下進同一本帳互抵結算。</li>
+                    <li><b>🔒 私下代買結算：</b>代墊品項可指定分攤人（點名字增減、按確定才套用）：全員分攤＝公開代墊，少選＝私下結算；已收的勾「已收結清」不計入結算。行程詳情代墊明細依代墊人分組，公開品項常駐、私下品項歸各代墊人底下預設收起點開才看，公開與私下進同一本帳互抵結算。</li>
                     <li><b>⚡ 儲存立刻關閉：</b>新增、編輯或刪除行程時，按儲存馬上關掉視窗，資料在背景同步到 GitHub，右上角顯示「同步中…」→「已同步」；萬一同步失敗會跳出提醒，不會靜悄悄不見。</li>
                 </ul>
             </section>
@@ -2976,34 +2976,55 @@ function openViewModal(id) {
     const expenseContainer = document.getElementById('view-expense-container');
     const expenseDetails = document.getElementById('view-expense-details');
     if (evt.isExpense && evt.payers && evt.payers.length > 0) {
-        // v7.45：一本帳結算（公開代墊＋私下結算＋指定分攤），已收結清不計
+        // v7.46：一本帳結算（公開代墊＋私下結算＋指定分攤），已收結清不計
         const { items, totalExpense, transactions, eventSharerNames } = computeExpenseSettlement(evt);
         const escHtml = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
-        const totalWeight = (evt.sharers || []).reduce((sum, x) => sum + (parseFloat(x.weight) || 1), 0) || 1;
-        const itemRowHtml = it => {
-            const pub = itemIsPublic(it.sharers, eventSharerNames);
-            const shareNames = pub ? eventSharerNames : (it.sharers || []);
-            const per = pub ? it.amount / totalWeight : (shareNames.length ? it.amount / shareNames.length : 0);
-            return `<div class="flex justify-between items-center gap-2 bg-white border border-amber-100 rounded-xl px-3 py-2 ${it.settled ? 'opacity-55' : ''}">
-                        <span class="min-w-0">
-                            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${pub ? 'bg-green-100 text-green-800' : 'bg-purple-100 text-purple-700'}">${pub ? '公開代墊' : '私下結算'}</span>
-                            <span class="font-bold text-gray-800">${escHtml(it.item || '未命名')}</span>
-                            <span class="block text-[11px] text-gray-500 mt-0.5">${getMemberEmoji(it.payer)} ${escHtml(it.payer)} 代買／先付 → ${shareNames.map(n => escHtml(n)).join('、') || '未選分攤人'} 分攤・每人約 $${Math.round(per).toLocaleString()}${it.settled ? '・已收結清' : ''}</span>
-                        </span>
-                        <span class="font-extrabold text-amber-700 whitespace-nowrap">$${Math.round(it.amount).toLocaleString()}</span>
+        const fmtMoney = n => '$' + Math.round(n).toLocaleString();
+        const fmtNum = n => { const v = parseFloat(n) || 0; return Number.isInteger(v) ? v.toLocaleString() : String(v); };
+        const publicRowHtml = it => `
+                    <div class="flex items-baseline gap-2 pl-6 pr-1 py-0.5 text-sm ${it.settled ? 'opacity-55' : ''}">
+                        <span class="flex-1 min-w-0 text-gray-600">${escHtml(it.item || '未命名')}${it.settled ? ' <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700">已收</span>' : ''}</span>
+                        <span class="shrink-0 text-gray-500 whitespace-nowrap">$${fmtNum(it.price)} × ${fmtNum(it.qty)}</span>
+                        <span class="shrink-0 w-16 text-right font-bold text-amber-700 whitespace-nowrap">${fmtMoney(it.amount)}</span>
+                    </div>`;
+        const privateRowHtml = it => {
+            const shareNames = it.sharers || [];
+            const per = shareNames.length ? it.amount / shareNames.length : 0;
+            return `<div class="ml-6 bg-purple-50/60 border border-purple-100 rounded-xl px-3 py-2 ${it.settled ? 'opacity-55' : ''}">
+                        <div class="flex items-baseline gap-2 text-sm">
+                            <span class="flex-1 min-w-0"><span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-purple-700">私下</span> <span class="font-bold text-gray-800">${escHtml(it.item || '未命名')}</span>${it.settled ? ' <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700">已收</span>' : ''}</span>
+                            <span class="shrink-0 font-extrabold text-amber-700 whitespace-nowrap">${fmtMoney(it.amount)}</span>
+                        </div>
+                        <div class="text-[11px] text-gray-500 mt-0.5">$${fmtNum(it.price)} × ${fmtNum(it.qty)} → ${shareNames.map(n => escHtml(n)).join('、') || '未選分攤人'} 分攤・每人約 ${fmtMoney(per)}${it.settled ? '・已收結清' : ''}</div>
                     </div>`;
         };
-        const pubItems = items.filter(it => itemIsPublic(it.sharers, eventSharerNames));
-        const priItems = items.filter(it => !itemIsPublic(it.sharers, eventSharerNames));
-        const priUnsettled = priItems.filter(it => !it.settled).reduce((sum, it) => sum + it.amount, 0);
+        // v7.46：詳情依代墊人分組（跟之前一樣誰代墊寫在一起），私下品項歸各代墊人底下收起
+        const payerOrder = [];
+        (evt.payers || []).forEach(pp => { if (pp.name && !payerOrder.includes(pp.name)) payerOrder.push(pp.name); });
+        items.forEach(it => { if (it.payer && !payerOrder.includes(it.payer)) payerOrder.push(it.payer); });
 
-        let html = `<div class="text-[11px] font-bold text-amber-800 mb-1 flex items-center gap-1"><i class="fas fa-clipboard-list"></i> 公開代墊明細：</div>
-                    <div class="space-y-1.5 mb-3">${pubItems.length ? pubItems.map(itemRowHtml).join('') : '<div class="text-xs text-gray-400">目前沒有公開代墊品項</div>'}</div>`;
-        if (priItems.length) {
-            html += `<div class="text-[11px] font-bold text-purple-700 mb-1 flex items-center gap-1"><i class="fas fa-lock"></i> 私下結算明細：</div>
-                    <button type="button" id="view-private-toggle" class="w-full py-2.5 bg-purple-50 border border-purple-200 text-purple-700 rounded-xl font-bold text-xs mb-2">🔒 私下明細（${priItems.length} 筆，未收 $${Math.round(priUnsettled).toLocaleString()}）預設收起 — 點開查看</button>
-                    <div id="view-private-items" class="space-y-1.5 mb-3 hidden">${priItems.map(itemRowHtml).join('')}</div>`;
-        }
+        let html = `<div class="text-[11px] font-bold text-amber-800 mb-1.5 flex items-center gap-1"><i class="fas fa-clipboard-list"></i> 代墊明細紀錄：</div>
+                    <div class="space-y-3 mb-3">`;
+        payerOrder.forEach((payer, idx) => {
+            const pItems = items.filter(it => it.payer === payer);
+            if (!pItems.length) return;
+            const pPub = pItems.filter(it => itemIsPublic(it.sharers, eventSharerNames));
+            const pPri = pItems.filter(it => !itemIsPublic(it.sharers, eventSharerNames));
+            const pubTotal = pPub.reduce((sum, it) => sum + it.amount, 0);
+            const priTotal = pPri.reduce((sum, it) => sum + it.amount, 0);
+            const priUnsettled = pPri.filter(it => !it.settled).reduce((sum, it) => sum + it.amount, 0);
+            html += `<div>
+                        <div class="flex justify-between items-baseline gap-2">
+                            <span class="font-bold text-gray-800">${getMemberEmoji(payer)} ${escHtml(payer)} <span class="font-normal text-gray-600">墊付</span></span>
+                            <span class="font-extrabold text-amber-700 whitespace-nowrap">${fmtMoney(pubTotal + priTotal)}</span>
+                        </div>
+                        ${pPri.length ? `<div class="pl-6 text-[11px] text-gray-400">公開 ${fmtMoney(pubTotal)}・私下 ${fmtMoney(priTotal)}（收起）</div>` : ''}
+                        <div>${pPub.map(publicRowHtml).join('')}</div>
+                        ${pPri.length ? `<button type="button" class="view-private-toggle ml-6 mt-1.5 w-[calc(100%-1.5rem)] py-2 bg-purple-50 border border-purple-200 text-purple-700 rounded-xl font-bold text-xs" data-target="view-private-items-${idx}" data-count="${pPri.length}" data-unsettled="${Math.round(priUnsettled)}">🔒 私下品項（${pPri.length} 筆，未收 ${fmtMoney(priUnsettled)}）預設收起 — 點開查看</button>
+                        <div id="view-private-items-${idx}" class="space-y-1.5 mt-1.5 hidden">${pPri.map(privateRowHtml).join('')}</div>` : ''}
+                    </div>`;
+        });
+        html += `</div>`;
         html += `<div class="font-bold border-b border-amber-200 pb-2 mb-2 flex justify-between items-center">
                         <span>總計產生支出：$${Math.round(totalExpense).toLocaleString()}</span>
                         <span class="text-[10px] bg-amber-200/70 text-amber-900 px-2 py-0.5 rounded-full"><i class="fas fa-balance-scale"></i> 互抵結算</span>
@@ -3027,17 +3048,16 @@ function openViewModal(id) {
         }
         html += `</div>`;
         expenseDetails.innerHTML = html;
-        const priToggle = document.getElementById('view-private-toggle');
-        if (priToggle) {
-            priToggle.addEventListener('click', () => {
-                const box = document.getElementById('view-private-items');
+        document.querySelectorAll('.view-private-toggle').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const box = document.getElementById(btn.dataset.target);
+                if (!box) return;
                 const opening = box.classList.contains('hidden');
                 box.classList.toggle('hidden', !opening);
-                priToggle.textContent = opening
-                    ? `🔓 私下明細（${priItems.length} 筆，未收 $${Math.round(priUnsettled).toLocaleString()}）已展開 — 點此收起`
-                    : `🔒 私下明細（${priItems.length} 筆，未收 $${Math.round(priUnsettled).toLocaleString()}）預設收起 — 點開查看`;
+                const label = `私下品項（${btn.dataset.count} 筆，未收 $${Number(btn.dataset.unsettled).toLocaleString()}）`;
+                btn.textContent = opening ? `🔓 ${label}已展開 — 點此收起` : `🔒 ${label}預設收起 — 點開查看`;
             });
-        }
+        });
         expenseContainer.classList.remove('hidden');
     } else {
         expenseContainer.classList.add('hidden');
