@@ -1343,7 +1343,8 @@
             "qty": 1,
             "sharers": [
               "凱哥"
-            ]
+            ],
+            "settled": true
           }
         ]
       }
